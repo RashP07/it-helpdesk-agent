@@ -2,6 +2,20 @@
 
 How to run, test and change the project. For what it is and why, see the [README](../README.md).
 
+## Checks before you push
+
+```bash
+pnpm check:secrets   # no keys, .env files or databases in git
+pnpm typecheck       # types
+pnpm lint            # code style
+pnpm test            # unit tests, on a separate test database
+pnpm build           # the app builds
+```
+
+GitHub runs the same five on every push and pull request (`.github/workflows/checks.yml`). They need no secrets and never call the AI model. The evals below use the real model and cost money, so run those by hand.
+
+`check:secrets` reads only files that git tracks, so stage new files first (`git add`). It prints file names, never the secret itself.
+
 ## Database commands
 
 | Command | What it does |
