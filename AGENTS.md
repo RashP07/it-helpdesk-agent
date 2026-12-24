@@ -1,0 +1,75 @@
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->
+
+# UI rules: Caret
+
+This app's interface is built with Caret: React 19, Tailwind CSS v4 and Base UI, with Phosphor
+icons and Motion. The components are source in `src/components`, imported from `@/components`.
+In this Next.js app every Caret component and client helper starts with `"use client"`; keep that
+when adding components. In server components, import icons from `@phosphor-icons/react/dist/ssr`.
+
+- Docs index: https://caretui.rashmitaparmanik.com/llms.txt
+- Every rule in full: https://caretui.rashmitaparmanik.com/llms-full.txt
+
+## Compose, don't invent
+
+- Build screens only from `@/components`. Before writing a class, find the component that fits:
+  Button, IconButton, Select, Combobox, Field + Input, Textarea, SwitchChoice, CheckboxChoice,
+  RadioGroup, Card, Table, KeyValue, Badge, Tabs, Dialog, Drawer, Menu, Popover, Tooltip, toast,
+  Callout, Progress, Meter, Messages, Trace, Composer, Timeline, LogStream, CommandPalette.
+- A screen's own classes do layout only: grid, flex, gap, padding, width, overflow, position.
+  No new buttons, rows, tabs, pills or cards inside a screen.
+- If nothing fits, add the component to `src/components` first, with every state and the
+  keyboard path, then use it.
+
+## Tokens, never raw values
+
+- Color by role: `bg-page`, `bg-surface`, `bg-sunken`, `text-ink`, `text-ink-2`, `text-ink-3`,
+  `border-line`, `border-line-strong`, `bg-accent`, and status tokens like `text-danger` or
+  `bg-success-soft`. Never hex, rgb or Tailwind palette colors (`gray-500`, `blue-600`).
+- Type: `text-display`, `text-h1`, `text-h2`, `text-title`, `text-subtitle`, `text-body`,
+  `text-control`, `text-small`, `text-caption`, `text-code`. Weights: `font-normal`,
+  `font-control`, `font-heading`.
+- Radius by how far a thing floats: `rounded-inline` / `rounded-button` (4px), `rounded-control`
+  (8px), `rounded-card` (12px), `rounded-dialog` (16px), `rounded-pill`.
+- Motion: `duration-instant`, `duration-quick`, `duration-settle`; `ease-out` to enter and exit,
+  `ease-in-out` to move, `ease-drawer` for sheets. Only transform and opacity on frequent motion.
+
+## The look
+
+- Hairlines first. Shadows only on things that float (menus, popovers, toasts, dialogs).
+- The accent marks attention (the caret, live activity, the current item). Never a large fill.
+- Controls are 36px tall. `size="sm"` only in dense chrome.
+- Icons come from `@phosphor-icons/react`. Never draw your own SVG icons.
+
+## Before you finish
+
+- Every state is visible: hover, pressed, focus, selected, disabled, loading, invalid.
+- Full keyboard path; icon-only controls use `<IconButton label>`.
+- Check light and dark (`data-mode`), and at phone width.
+
+# Project rules: IT Helpdesk Agent
+
+- The LLM proposes; code decides. Every permission check lives in `src/lib/permissions.ts`,
+  never in a prompt.
+- Identity comes from the signed-in session, never from what the user types in chat.
+- Every tool call goes through `src/lib/agent/run-tool.ts`: validate (Zod) → permission →
+  risk level → run or hold for approval → audit log.
+- Only `src/lib/llm.ts` talks to the LLM provider (OpenRouter, model DeepSeek Flash, via the OpenAI-compatible API), so the provider can be swapped by changing `.env` (LLM_BASE_URL, LLM_MODEL).
+- Secrets live only in `.env` (and Vercel's environment variables). Never commit, push, print or send them anywhere.
+- Never read or display `.env`: exclude it from every search, and check settings only as "filled" or "empty". Before any commit, confirm `git status` does not list `.env` or `*.db`.

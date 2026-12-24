@@ -1,0 +1,53 @@
+// Chat rate limits (Stage 12): every message costs money, so nobody can run up the bill.
+//
+// - Per person: RATE_LIMIT_PER_HOUR messages in any 60 minutes (default 20).
+// - Everyone together: RATE_LIMIT_TOTAL_PER_HOUR (default 300). The demo lets anyone sign in as
+//   any demo user, so the per-person limit alone isn't enough.
+//
+// Counted from the saved chat messages, so it holds across server restarts and several servers.
+// Two messages sent at the very same moment can both get through at the limit; that's acceptable.
+
+import { db } from "@/lib/db";
+
+const HOUR = 60 * 60 * 1000;
+
+function limit(name: string, fallback: number) {
+  const n = Number(process.env[name]);
+  return Number.isInteger(n) && n > 0 ? n : fallback;
+}
+export const perUserLimit = () => limit("RATE_LIMIT_PER_HOUR", 20);
+export const totalLimit = () => limit("RATE_LIMIT_TOTAL_PER_HOUR", 300);
+
+export type LimitCheck =
+  | { ok: true; remaining: number }
+  | { ok: false; retryAfterSeconds: number; message: string };
+
+function wait(oldest: Date | undefined, now: Date) {
+  // The window frees up when the oldest message in it turns an hour old.
+  const ms = oldest ? oldest.getTime() + HOUR - now.getTime() : HOUR;
+  return Math.max(60, Math.ceil(ms / 1000));
+}
+function inWords(seconds: number) {
+  const minutes = Math.ceil(seconds / 60);
+  return minutes <= 1 ? "about a minute" : minutes < 60 ? `about ${minutes} minutes` : "about an hour";
+}
+
+export async function checkChatLimit(employeeId: string, now = new Date()): Promise<LimitCheck> {
+  const since = new Date(now.getTime() - HOUR);
+  const mine = { role: "user", createdAt: { gte: since }, conversation: { employeeId } };
+  const all = { role: "user", createdAt: { gte: since } };
+  const [myCount, allCount] = await Promise.all([db.message.count({ where: mine }), db.message.count({ where: all })]);
+
+  const userMax = perUserLimit();
+  if (myCount >= userMax) {
+    const oldest = await db.message.findFirst({ where: mine, orderBy: { createdAt: "asc" }, select: { createdAt: true } });
+    const retry = wait(oldest?.createdAt, now);
+    return { ok: false, retryAfterSeconds: retry, message: `You've sent ${userMax} messages in the last hour, which is the limit. You can send more in ${inWords(retry)}. For something urgent, call the IT desk.` };
+  }
+  if (allCount >= totalLimit()) {
+    const oldest = await db.message.findFirst({ where: all, orderBy: { createdAt: "asc" }, select: { createdAt: true } });
+    const retry = wait(oldest?.createdAt, now);
+    return { ok: false, retryAfterSeconds: retry, message: `The assistant is handling a lot of messages right now. Please try again in ${inWords(retry)}.` };
+  }
+  return { ok: true, remaining: userMax - myCount - 1 };
+}

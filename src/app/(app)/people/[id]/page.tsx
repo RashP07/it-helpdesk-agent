@@ -1,0 +1,150 @@
+import { Suspense } from "react";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { Badge, Callout, Card, KeyValue, KeyValueItem } from "@/components";
+import { db } from "@/lib/db";
+import { requirePage } from "@/lib/auth/current-user";
+import type { Location, Role } from "@/lib/domain";
+import { Loading, NoAccess, PageShell } from "../../page-shell";
+import { LOCATION_LABEL, RoleBadge, TEXT_LINK } from "../../people";
+import { formOptions } from "../options";
+import { MoveForm } from "../move-form";
+import { LeaveButton } from "../leave-button";
+
+type Props = { params: Promise<{ id: string }> };
+
+export default function PersonPage({ params }: Props) {
+  return (
+    <Suspense fallback={<PageShell title="Person"><Loading /></PageShell>}>
+      <PersonContent params={params} />
+    </Suspense>
+  );
+}
+
+async function PersonContent({ params }: Props) {
+  const { user, allowed } = await requirePage("people");
+  if (!allowed) return <PageShell title="Person"><NoAccess page="People" role={user.role} /></PageShell>;
+
+  const { id } = await params;
+  const p = await db.employee.findUnique({
+    where: { id },
+    include: {
+      department: true,
+      manager: { select: { id: true, name: true } },
+      reports: { where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true, title: true } },
+      grants: { include: { app: true }, orderBy: { app: { name: "asc" } } },
+      approvalsRequested: { where: { status: "PENDING" }, include: { app: true, approver: true } },
+      devices: true,
+      roleHistory: { orderBy: { effectiveAt: "desc" }, take: 20, include: { changedBy: { select: { name: true } } } },
+    },
+  });
+  if (!p) notFound();
+  const self = p.id === user.id;
+  const options = p.active && !self ? await formOptions() : null;
+
+  return (
+    <PageShell title={p.name}>
+      <div className="-mt-4 flex flex-wrap items-center gap-2 text-ink-2">
+        <span>{p.title}</span>·<span>{p.department.name}</span>
+        <RoleBadge role={p.role as Role} />
+        {!p.active && <Badge tone="danger">Left</Badge>}
+      </div>
+
+      <Card>
+        <KeyValue>
+          <KeyValueItem label="Email" mono>{p.email}</KeyValueItem>
+          <KeyValueItem label="Location">{LOCATION_LABEL[p.location as keyof typeof LOCATION_LABEL] ?? p.location}</KeyValueItem>
+          <KeyValueItem label="Manager">
+            {p.manager ? <Link className={TEXT_LINK} href={`/people/${p.manager.id}`}>{p.manager.name}</Link> : "No manager"}
+          </KeyValueItem>
+          <KeyValueItem label="Team">
+            {p.reports.length ? p.reports.map((r, i) => (
+              <span key={r.id}>{i > 0 && ", "}<Link className={TEXT_LINK} href={`/people/${r.id}`}>{r.name}</Link></span>
+            )) : "No reports"}
+          </KeyValueItem>
+          <KeyValueItem label="Apps">
+            <span className="flex flex-wrap gap-1">{p.grants.length ? p.grants.map((g) => <Badge key={g.appId}>{g.app.name}</Badge>) : "None"}</span>
+          </KeyValueItem>
+          <KeyValueItem label="Waiting requests">
+            {p.approvalsRequested.length ? p.approvalsRequested.map((a) => `${a.app.name} (with ${a.approver.name})`).join(", ") : "None"}
+          </KeyValueItem>
+          <KeyValueItem label="Devices">{p.devices.map((d) => `${d.model} (${d.serial})`).join(", ") || "None"}</KeyValueItem>
+        </KeyValue>
+      </Card>
+
+      <History rows={p.roleHistory} />
+
+      {!p.active ? (
+        <Callout tone="neutral" title={`${p.name} has left`}>Their sign-in is blocked and their access was removed.</Callout>
+      ) : self ? (
+        <Callout tone="info" title="This is you">You can&apos;t change your own job or offboard yourself. Ask another IT admin.</Callout>
+      ) : (
+        <>
+          <section className="flex flex-col gap-3">
+            <h2 className="font-heading">Change job</h2>
+            <p className="m-0 text-small text-ink-2">New title, role, department or manager. Promote someone to manager to give them a team and the Approvals page.</p>
+            <MoveForm
+              person={{ id: p.id, name: p.name, title: p.title, role: p.role as Role, departmentId: p.departmentId, managerId: p.managerId, location: p.location as Location, reportIds: p.reports.map((r) => r.id) }}
+              options={options!}
+            />
+          </section>
+          <section className="flex flex-col gap-3">
+            <h2 className="font-heading">Offboard</h2>
+            <p className="m-0 text-small text-ink-2">When someone leaves the company. You&apos;ll see everything that changes first.</p>
+            <div><LeaveButton employeeId={p.id} name={p.name} /></div>
+          </section>
+        </>
+      )}
+    </PageShell>
+  );
+}
+
+type HistoryRow = {
+  id: string; event: string; effectiveAt: Date; source: string; changedBy: { name: string } | null;
+  oldTitle: string | null; newTitle: string | null; oldRole: string | null; newRole: string | null;
+  oldDepartmentId: string | null; newDepartmentId: string | null; oldManagerId: string | null; newManagerId: string | null;
+  oldLocation: string | null; newLocation: string | null;
+};
+
+const ROLE_NAME: Record<string, string> = { EMPLOYEE: "Employee", MANAGER: "Manager", IT_ADMIN: "IT admin" };
+
+/** Job history, newest first: what changed, when, and who changed it. */
+async function History({ rows }: { rows: HistoryRow[] }) {
+  if (!rows.length) return null;
+  const ids = [...new Set(rows.flatMap((r) => [r.oldManagerId, r.newManagerId]).filter(Boolean))] as string[];
+  const [people, depts] = await Promise.all([
+    db.employee.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }),
+    db.department.findMany(),
+  ]);
+  const person = (id: string | null) => (id ? people.find((p) => p.id === id)?.name ?? "someone" : "no manager");
+  const dept = (id: string | null) => depts.find((d) => d.id === id)?.name ?? id ?? "";
+  const loc = (l: string | null) => (l ? LOCATION_LABEL[l as keyof typeof LOCATION_LABEL] ?? l : "");
+
+  function lines(r: HistoryRow) {
+    if (r.event === "JOINED") return [`Joined as ${r.newTitle} (${ROLE_NAME[r.newRole ?? ""] ?? r.newRole}) in ${dept(r.newDepartmentId)}, ${loc(r.newLocation)}`];
+    if (r.event === "LEFT") return ["Left the company"];
+    const out: string[] = [];
+    if (r.oldTitle !== r.newTitle) out.push(`Title: ${r.oldTitle} → ${r.newTitle}`);
+    if (r.oldRole !== r.newRole) out.push(`Role: ${ROLE_NAME[r.oldRole ?? ""]} → ${ROLE_NAME[r.newRole ?? ""]}`);
+    if (r.oldDepartmentId !== r.newDepartmentId) out.push(`Department: ${dept(r.oldDepartmentId)} → ${dept(r.newDepartmentId)}`);
+    if (r.oldManagerId !== r.newManagerId) out.push(`Manager: ${person(r.oldManagerId)} → ${person(r.newManagerId)}`);
+    if (r.oldLocation !== r.newLocation) out.push(`Location: ${loc(r.oldLocation)} → ${loc(r.newLocation)}`);
+    return out.length ? out : ["Details updated"];
+  }
+
+  return (
+    <section className="flex flex-col gap-3">
+      <h2 className="font-heading">Job history</h2>
+      <ol className="m-0 flex list-none flex-col gap-3 p-0">
+        {rows.map((r) => (
+          <li key={r.id} className="border-s-2 border-line ps-3">
+            <p className="m-0 text-caption text-ink-3">
+              {r.effectiveAt.toISOString().slice(0, 10)} · {r.source === "HR_SYNC" ? "from HR" : `by ${r.changedBy?.name ?? "IT"}`}
+            </p>
+            {lines(r).map((l) => <p key={l} className="m-0 text-small">{l}</p>)}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}

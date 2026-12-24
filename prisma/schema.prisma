@@ -1,0 +1,275 @@
+// IT Helpdesk Agent — database schema.
+//
+// Written to work on SQLite now and on Postgres (Neon) later, so:
+// - no list columns (a join table holds "which departments may use which app"),
+// - fixed values (roles, statuses, risk levels) are plain strings checked in code
+//   (see src/lib/domain.ts), not database enums.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+// ---------------------------------------------------------------- Company
+
+model Department {
+  id        String     @id // short code, e.g. "ENG"
+  name      String     @unique
+  employees Employee[]
+  policies  AppDepartment[]
+}
+
+model Employee {
+  id           String     @id @default(cuid())
+  email        String     @unique
+  name         String
+  // Label shown to people, e.g. "Senior Developer". Changes freely.
+  title        String
+  // What the code uses for permissions: EMPLOYEE | MANAGER | IT_ADMIN (see domain.ts).
+  role         String     @default("EMPLOYEE")
+  location     String     // BANGALORE | LONDON | NEW_YORK
+  active       Boolean    @default(true)
+  departmentId String
+  department   Department @relation(fields: [departmentId], references: [id])
+  managerId    String?
+  manager      Employee?  @relation("Reports", fields: [managerId], references: [id])
+  reports      Employee[] @relation("Reports")
+  createdAt    DateTime   @default(now())
+
+  grants             Grant[]
+  devices            Device[]
+  ticketsOpened      Ticket[]       @relation("TicketRequester")
+  ticketsAssigned    Ticket[]       @relation("TicketAssignee")
+  ticketsToApprove   Ticket[]       @relation("TicketApprover")
+  approvalsRequested Approval[]     @relation("ApprovalRequester")
+  approvalsToDecide  Approval[]     @relation("ApprovalApprover")
+  approvalsManagerOk Approval[]     @relation("ApprovalManagerApprover")
+  approvalsDecided   Approval[]     @relation("ApprovalDecider")
+  auditLogs          AuditLog[]
+  conversations      Conversation[]
+  roleHistory        RoleHistory[]  @relation("RoleHistorySubject")
+  roleChangesMade    RoleHistory[]  @relation("RoleHistoryChanger")
+  notifications      Notification[]
+
+  @@index([departmentId])
+  @@index([managerId])
+}
+
+// ---------------------------------------------------------------- Apps and access
+
+model App {
+  id          String          @id // slug, e.g. "figma"
+  name        String          @unique
+  description String
+  // LOW = auto-approve, MEDIUM = manager approves, HIGH = manager + IT admin approve.
+  risk        String
+  // Every department may request it (Slack, Zoom…). If false, see `departments`.
+  allStaff    Boolean         @default(false)
+  // A program on the laptop, so IT installs it after access is approved (Figma). False = opens in the browser.
+  needsInstall Boolean        @default(false)
+  departments AppDepartment[]
+  grants      Grant[]
+  approvals   Approval[]
+  installTickets Ticket[]
+}
+
+/// Which departments are allowed to request an app (the access policy).
+model AppDepartment {
+  appId        String
+  departmentId String
+  app          App        @relation(fields: [appId], references: [id], onDelete: Cascade)
+  department   Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+
+  @@id([appId, departmentId])
+}
+
+/// An employee currently has access to an app.
+model Grant {
+  id         String   @id @default(cuid())
+  employeeId String
+  appId      String
+  grantedAt  DateTime @default(now())
+  // AUTO_APPROVED | APPROVAL:<approvalId> | SEED
+  source     String
+  employee   Employee @relation(fields: [employeeId], references: [id])
+  app        App      @relation(fields: [appId], references: [id])
+
+  @@unique([employeeId, appId])
+}
+
+/// A request waiting for (or decided by) a human.
+model Approval {
+  id          String    @id @default(cuid())
+  requesterId String
+  approverId  String
+  appId       String
+  reason      String
+  status      String    @default("PENDING") // PENDING | APPROVED | DENIED
+  // HIGH-risk apps: after the manager approves, an IT admin must approve too (Stage 8).
+  needsItReview Boolean @default(false)
+  // Step 1 of a two-step request: the manager said yes; now any IT admin (not the same person) decides.
+  managerApprovedById String?
+  managerApprovedAt   DateTime?
+  // The final decision: who made it and, for a denial, why.
+  decidedById  String?
+  decisionNote String?
+  createdAt   DateTime  @default(now())
+  decidedAt   DateTime?
+  requester   Employee  @relation("ApprovalRequester", fields: [requesterId], references: [id])
+  approver    Employee  @relation("ApprovalApprover", fields: [approverId], references: [id])
+  managerApprovedBy Employee? @relation("ApprovalManagerApprover", fields: [managerApprovedById], references: [id])
+  decidedBy   Employee? @relation("ApprovalDecider", fields: [decidedById], references: [id])
+  app         App       @relation(fields: [appId], references: [id])
+  installTicket Ticket?
+
+  @@index([approverId, status])
+}
+
+// ---------------------------------------------------------------- Devices and tickets
+
+model Device {
+  id             String   @id @default(cuid())
+  serial         String   @unique
+  model          String
+  type           String   // LAPTOP | MONITOR | PHONE
+  purchasedAt    DateTime
+  warrantyEndsAt DateTime
+  ownerId        String
+  owner          Employee @relation(fields: [ownerId], references: [id])
+
+  @@index([ownerId])
+}
+
+model Ticket {
+  id          String    @id @default(cuid())
+  number      Int       @unique // human-friendly, e.g. #1042
+  title       String
+  description String
+  category    String    // ACCESS | HARDWARE | NETWORK | SOFTWARE | ACCOUNT | OTHER
+  priority    String    // LOW | MEDIUM | HIGH | URGENT
+  status      String    @default("OPEN") // AWAITING_APPROVAL | OPEN | IN_PROGRESS | RESOLVED | CLOSED
+  requesterId String
+  assigneeId  String?
+  createdAt   DateTime  @default(now())
+  resolvedAt  DateTime?
+  // Requests for something new: the manager who must say yes before IT sees it. Empty for problems.
+  approverId  String?
+  approvedAt  DateTime?
+  // Closed without being done: how (DENIED_BY_MANAGER | DENIED_BY_IT | NOT_DONE | NOT_NEEDED) and why.
+  // Both empty on a closed ticket = the work was done.
+  closedAs    String?
+  closeNote   String?
+  // Set on "install this app" tickets: which app, and the approval it came from (none for automatic access).
+  installAppId String?
+  approvalId   String?  @unique
+  installApp  App?      @relation(fields: [installAppId], references: [id])
+  approval    Approval? @relation(fields: [approvalId], references: [id])
+  requester   Employee  @relation("TicketRequester", fields: [requesterId], references: [id])
+  assignee    Employee? @relation("TicketAssignee", fields: [assigneeId], references: [id])
+  approver    Employee? @relation("TicketApprover", fields: [approverId], references: [id])
+
+  @@index([requesterId, status])
+  @@index([status])
+  @@index([approverId, status])
+}
+
+// ---------------------------------------------------------------- Audit
+
+/// One row for every tool call the agent makes, and every human decision.
+model AuditLog {
+  id        String   @id @default(cuid())
+  actorId   String   // who it was done for / by
+  action    String   // tool name or event, e.g. "request_access"
+  input     String   // JSON
+  outcome   String   // SUCCESS | DENIED_BY_POLICY | PENDING_APPROVAL | APPROVED | DENIED | ERROR
+  detail    String?
+  createdAt DateTime @default(now())
+  actor     Employee @relation(fields: [actorId], references: [id])
+
+  @@index([actorId, createdAt])
+  @@index([action])
+}
+
+// ---------------------------------------------------------------- Chat
+
+model Conversation {
+  id         String    @id @default(cuid())
+  employeeId String
+  title      String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  employee   Employee  @relation(fields: [employeeId], references: [id])
+  messages   Message[]
+
+  @@index([employeeId, updatedAt])
+}
+
+model Message {
+  id             String       @id @default(cuid())
+  conversationId String
+  role           String       // user | assistant | tool
+  content        String       // text, or JSON for tool calls/results
+  createdAt      DateTime     @default(now())
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+}
+
+// ---------------------------------------------------------------- Help documents (Stage 7)
+
+/// One searchable piece of a help document (a "## section"), with its embedding.
+model DocChunk {
+  id        String   @id @default(cuid())
+  docSlug   String   // file name without .md, e.g. "vpn-setup"
+  docTitle  String
+  section   String
+  content   String
+  roles     String   // "all", or a comma list of roles allowed to read it
+  embedding Bytes    // Float32 vector, little-endian
+  model     String   // embedding model used, so a model change forces re-import
+  createdAt DateTime @default(now())
+
+  @@index([docSlug])
+}
+
+// One row per joiner, mover or leaver event, with the values before and after. Answers
+// "what role did Arjun have when he approved this?" long after the Employee row has changed.
+model RoleHistory {
+  id              String    @id @default(cuid())
+  employeeId      String
+  event           String    // JOINED | MOVED | LEFT
+  oldTitle        String?
+  newTitle        String?
+  oldRole         String?
+  newRole         String?
+  oldDepartmentId String?
+  newDepartmentId String?
+  oldManagerId    String?
+  newManagerId    String?
+  oldLocation     String?
+  newLocation     String?
+  effectiveAt     DateTime  @default(now())
+  // PEOPLE_PAGE (an IT admin, in changedById) or HR_SYNC (the HR webhook)
+  source          String
+  changedById     String?
+  employee        Employee  @relation("RoleHistorySubject", fields: [employeeId], references: [id])
+  changedBy       Employee? @relation("RoleHistoryChanger", fields: [changedById], references: [id])
+
+  @@index([employeeId, effectiveAt])
+}
+
+// A short message for one person: "Your Figma request now goes to Kavya Nair."
+model Notification {
+  id         String    @id @default(cuid())
+  employeeId String
+  text       String
+  createdAt  DateTime  @default(now())
+  readAt     DateTime?
+  employee   Employee  @relation(fields: [employeeId], references: [id])
+
+  @@index([employeeId, createdAt])
+}

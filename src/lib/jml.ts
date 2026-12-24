@@ -1,0 +1,585 @@
+// Joiner, Mover, Leaver (plan Stage 11). When someone joins, changes job or leaves, their access,
+// requests and team follow automatically. IT admins run these from the People page; the HR system
+// runs them through /api/hr-webhook (as HR_SYNC). Nobody can do it through the chat.
+//
+// Each change is planned first: plan*() reads the current state and returns what would happen
+// (in plain words) plus the exact operations. The People page shows the plan as a preview.
+// apply*() plans again inside one transaction, on the state at that moment, and runs it:
+// either everything happens or nothing does. One audit row per change.
+
+import { randomUUID } from "node:crypto";
+import { db } from "@/lib/db";
+import type { TransactionClient } from "@/generated/prisma/internal/prismaNamespace";
+import type { CurrentUser } from "@/lib/auth/load-user";
+import { LOCATIONS, ROLES, type Location, type Risk, type Role } from "@/lib/domain";
+import { decideAccess } from "@/lib/permissions";
+import { openInstall, openTicket } from "@/lib/tickets";
+
+type Client = typeof db | TransactionClient;
+
+/** Who makes the change: an IT admin on the People page, or the HR system through the webhook. */
+export const HR_SYNC = { id: "HR_SYNC", role: "HR_SYNC", name: "HR system" } as const;
+export type Actor = CurrentUser | typeof HR_SYNC;
+const isHr = (a: Actor): a is typeof HR_SYNC => a.role === "HR_SYNC";
+/** The employee behind the change, if it's a person. */
+const personId = (a: Actor) => (isHr(a) ? null : a.id);
+
+type History = {
+  employeeId: string; event: "JOINED" | "MOVED" | "LEFT";
+  oldTitle?: string; newTitle?: string; oldRole?: string; newRole?: string;
+  oldDepartmentId?: string; newDepartmentId?: string; oldManagerId?: string | null; newManagerId?: string | null;
+  oldLocation?: string; newLocation?: string;
+};
+
+type Op =
+  | { t: "create"; data: { id: string; name: string; email: string; title: string; role: Role; location: Location; departmentId: string; managerId: string | null } }
+  | { t: "update"; id: string; data: { title?: string; role?: Role; departmentId?: string; managerId?: string | null; location?: Location; active?: boolean } }
+  | { t: "setManager"; id: string; managerId: string | null }
+  | { t: "grant"; employeeId: string; appId: string }
+  | { t: "revoke"; employeeId: string; appId: string }
+  | { t: "reroute"; approvalId: string; approverId: string }
+  | { t: "cancel"; approvalId: string; note: string }
+  | { t: "unassign"; ticketId: string }
+  | { t: "dropTicket"; ticketId: string; note: string }
+  | { t: "rerouteTicket"; ticketId: string; approverId: string }
+  | { t: "ticket"; title: string; description: string; category: string; priority: string; requesterId: string }
+  | { t: "history"; data: History }
+  | { t: "notify"; employeeId: string; text: string };
+
+export type Plan = { errors: string[]; changes: string[]; ops: Op[] };
+export type JmlResult = { ok: boolean; message: string; changes: string[] };
+
+const ROLE_LABEL: Record<Role, string> = { EMPLOYEE: "Employee", MANAGER: "Manager", IT_ADMIN: "IT admin" };
+const APPROVER_ROLES: Role[] = ["MANAGER", "IT_ADMIN"];
+
+// ---------------------------------------------------------------- Inputs
+
+export type JoinInput = { name: string; email: string; title: string; role: Role; departmentId: string; managerId: string | null; location: Location };
+export type MoveInput = { employeeId: string; title: string; role: Role; departmentId: string; managerId: string | null; location?: Location; newReportIds?: string[] };
+export type LeaveInput = { employeeId: string };
+
+// ---------------------------------------------------------------- Shared helpers
+
+async function apps(c: Client) {
+  return c.app.findMany({ include: { departments: true }, orderBy: { name: "asc" } });
+}
+type AppRow = Awaited<ReturnType<typeof apps>>[number];
+
+const policyOf = (a: AppRow) => ({ name: a.name, risk: a.risk as Risk, allStaff: a.allStaff, departmentIds: a.departments.map((d) => d.departmentId) });
+
+/** Apps everyone in this department gets without asking: all-staff apps and the department's low-risk apps. */
+function birthright(all: AppRow[], departmentId: string) {
+  return all.filter((a) => decideAccess({ departmentId }, policyOf(a), false).kind === "AUTO_APPROVE");
+}
+
+/** Checks a proposed manager: active, allowed to approve, and not creating a loop (A manages B manages A). */
+async function checkManager(c: Client, managerId: string | null, employeeId: string | null, movingUnder: string[] = []) {
+  if (!managerId) return null;
+  if (managerId === employeeId) return "Someone can't be their own manager.";
+  if (movingUnder.includes(managerId)) return "The new manager can't also become one of their reports.";
+  const m = await c.employee.findUnique({ where: { id: managerId } });
+  if (!m || !m.active) return "The chosen manager isn't an active employee.";
+  if (!APPROVER_ROLES.includes(m.role as Role)) return `${m.name} isn't a manager. Change their role first.`;
+  // Walk up from the new manager: if we reach the employee, it would be a loop.
+  let cursor: string | null = m.managerId;
+  for (let i = 0; cursor && i < 50; i++) {
+    if (cursor === employeeId) return `${m.name} reports (directly or not) to this person, so they can't be their manager.`;
+    cursor = (await c.employee.findUnique({ where: { id: cursor }, select: { managerId: true } }))?.managerId ?? null;
+  }
+  return null;
+}
+
+/**
+ * After a move, walks up from the new manager using the reporting lines as they will be
+ * (`after` holds the people whose manager this move changes). Reaching the person means a loop,
+ * e.g. HR makes Kavya report to Lee while making Lee's own manager report to Kavya.
+ */
+async function loopAfterMove(c: Client, employeeId: string, newManagerId: string | null, after: Map<string, string | null>) {
+  let cursor = newManagerId;
+  for (let i = 0; cursor && i < 100; i++) {
+    if (cursor === employeeId) return true;
+    cursor = after.has(cursor) ? after.get(cursor)! : ((await c.employee.findUnique({ where: { id: cursor }, select: { managerId: true } }))?.managerId ?? null);
+  }
+  return false;
+}
+
+async function nameOf(c: Client, id: string | null) {
+  if (!id) return "no manager";
+  return (await c.employee.findUnique({ where: { id }, select: { name: true } }))?.name ?? "unknown";
+}
+
+/**
+ * Who should decide a request now. The requester's manager (after the change), or else an IT admin.
+ * `excluding` is someone who can no longer approve (the leaver, or a demoted manager).
+ */
+async function approverFor(c: Client, requesterId: string, managerAfter: string | null, excluding: string) {
+  if (managerAfter && managerAfter !== excluding) return managerAfter;
+  const it = await c.employee.findFirst({
+    where: { role: "IT_ADMIN", active: true, id: { notIn: [requesterId, excluding] } },
+    orderBy: { createdAt: "asc" },
+    select: { id: true },
+  });
+  return it?.id ?? null;
+}
+
+async function itAdminCount(c: Client, excluding: string) {
+  return c.employee.count({ where: { role: "IT_ADMIN", active: true, id: { not: excluding } } });
+}
+
+function requireAdmin(actor: Actor) {
+  return isHr(actor) || actor.role === "IT_ADMIN" ? null : "Only IT admins can change who works here.";
+}
+
+const LOCATION_LABEL: Record<Location, string> = { BANGALORE: "Bangalore", LONDON: "London", NEW_YORK: "New York" };
+
+/** Collects notifications, one message per person (several lines join into one). */
+class Notes {
+  private by = new Map<string, string[]>();
+  add(id: string | null | undefined, text: string) {
+    if (!id) return;
+    this.by.set(id, [...(this.by.get(id) ?? []), text]);
+  }
+  ops(): Op[] {
+    return [...this.by].map(([employeeId, lines]) => ({ t: "notify" as const, employeeId, text: lines.join(" ") }));
+  }
+  get size() { return this.by.size; }
+}
+
+// ---------------------------------------------------------------- Joiner
+
+export async function planJoin(c: Client, actor: Actor, input: JoinInput): Promise<Plan> {
+  const errors: string[] = [];
+  const changes: string[] = [];
+  const ops: Op[] = [];
+  const adminError = requireAdmin(actor);
+  if (adminError) return { errors: [adminError], changes, ops };
+
+  const name = input.name.trim();
+  const email = input.email.trim().toLowerCase();
+  const title = input.title.trim();
+  if (name.length < 2) errors.push("Enter the person's full name.");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.push("Enter a valid work email.");
+  else if (await c.employee.findUnique({ where: { email } })) errors.push("Someone already has that email.");
+  if (title.length < 2) errors.push("Enter a job title.");
+  if (!ROLES.includes(input.role)) errors.push("Choose a role.");
+  if (!LOCATIONS.includes(input.location)) errors.push("Choose a location.");
+  const dept = await c.department.findUnique({ where: { id: input.departmentId } });
+  if (!dept) errors.push("Choose a department.");
+  if (input.role === "IT_ADMIN" && input.departmentId !== "IT") errors.push("Only people in IT can be IT admins.");
+  const managerError = await checkManager(c, input.managerId, null);
+  if (managerError) errors.push(managerError);
+  if (errors.length) return { errors, changes, ops };
+
+  const id = randomUUID();
+  ops.push({ t: "create", data: { id, name, email, title, role: input.role, location: input.location, departmentId: input.departmentId, managerId: input.managerId } });
+  changes.push(`Create ${name} (${title}, ${dept!.name}, ${ROLE_LABEL[input.role]}), reporting to ${await nameOf(c, input.managerId)}`);
+
+  const starter = birthright(await apps(c), input.departmentId);
+  for (const a of starter) ops.push({ t: "grant", employeeId: id, appId: a.id });
+  changes.push(`Give starter apps: ${starter.map((a) => a.name).join(", ")}`);
+  ops.push({
+    t: "ticket", category: "HARDWARE", priority: "HIGH",
+    title: `New joiner: prepare a laptop for ${name}`,
+    description: `${name} joins ${dept!.name} as ${title} (${LOCATION_LABEL[input.location]}). Prepare and ship a laptop and set up their accounts.`,
+    requesterId: personId(actor) ?? id,
+  });
+  changes.push("Open a ticket for IT to prepare a laptop");
+  if (input.role !== "EMPLOYEE") changes.push(`They can open the Approvals page as ${ROLE_LABEL[input.role]}`);
+  ops.push({ t: "history", data: { employeeId: id, event: "JOINED", newTitle: title, newRole: input.role, newDepartmentId: input.departmentId, newManagerId: input.managerId, newLocation: input.location } });
+  const notes = new Notes();
+  notes.add(id, `Welcome to Acme! You start as ${title} in ${dept!.name}. Your starter apps are ready: ${starter.map((a) => a.name).join(", ")}.`);
+  notes.add(input.managerId, `${name} joins your team as ${title}. IT is preparing their laptop.`);
+  ops.push(...notes.ops());
+  changes.push(`Notify ${notes.size === 1 ? name : `${name} and their manager`}`);
+  return { errors, changes, ops };
+}
+
+// ---------------------------------------------------------------- Mover
+
+export async function planMove(c: Client, actor: Actor, input: MoveInput): Promise<Plan> {
+  const errors: string[] = [];
+  const changes: string[] = [];
+  const ops: Op[] = [];
+  const adminError = requireAdmin(actor);
+  if (adminError) return { errors: [adminError], changes, ops };
+
+  const e = await c.employee.findUnique({
+    where: { id: input.employeeId },
+    include: {
+      department: true,
+      grants: { include: { app: { include: { departments: true } } } },
+      reports: { where: { active: true } },
+      approvalsRequested: { where: { status: "PENDING" }, include: { app: { include: { departments: true } } } },
+    },
+  });
+  if (!e || !e.active) return { errors: ["This person isn't an active employee."], changes, ops };
+  if (e.id === actor.id) return { errors: ["You can't change your own job. Ask another IT admin."], changes, ops };
+
+  const title = input.title.trim();
+  const newReportIds = [...new Set(input.newReportIds ?? [])];
+  if (title.length < 2) errors.push("Enter a job title.");
+  if (!ROLES.includes(input.role)) errors.push("Choose a role.");
+  const dept = await c.department.findUnique({ where: { id: input.departmentId } });
+  if (!dept) errors.push("Choose a department.");
+  if (input.role === "IT_ADMIN" && input.departmentId !== "IT") errors.push("Only people in IT can be IT admins.");
+  const location = input.location ?? (e.location as Location);
+  if (!LOCATIONS.includes(location)) errors.push("Choose a location.");
+  if (e.role === "IT_ADMIN" && input.role !== "IT_ADMIN" && (await itAdminCount(c, e.id)) === 0) errors.push("This is the last IT admin; make someone else an IT admin first.");
+  const managerError = await checkManager(c, input.managerId, e.id, newReportIds);
+  if (managerError) errors.push(managerError);
+  if (newReportIds.length && !APPROVER_ROLES.includes(input.role)) errors.push("Only managers can have people report to them. Set the role to Manager.");
+  const newReports = newReportIds.length ? await c.employee.findMany({ where: { id: { in: newReportIds }, active: true } }) : [];
+  if (newReports.length !== newReportIds.length) errors.push("Some of the chosen reports aren't active employees.");
+  if (newReportIds.includes(e.id)) errors.push("Someone can't report to themselves.");
+  if (errors.length) return { errors, changes, ops };
+
+  const deptChanged = input.departmentId !== e.departmentId;
+  const managerChanged = input.managerId !== e.managerId;
+  const losesApprover = APPROVER_ROLES.includes(e.role as Role) && !APPROVER_ROLES.includes(input.role);
+  const gainsApprover = APPROVER_ROLES.includes(input.role) && !APPROVER_ROLES.includes(e.role as Role);
+  const notes = new Notes();
+  const told: string[] = []; // what the person themselves is told
+
+  // 1. The person's own record.
+  const data: Extract<Op, { t: "update" }>["data"] = {};
+  if (title !== e.title) { data.title = title; changes.push(`Title: ${e.title} → ${title}`); }
+  if (input.role !== e.role) {
+    data.role = input.role;
+    changes.push(`Role: ${ROLE_LABEL[e.role as Role]} → ${ROLE_LABEL[input.role]}${gainsApprover ? " (gets the Approvals page)" : losesApprover ? " (loses the Approvals page)" : ""}`);
+    told.push(`Your role is now ${ROLE_LABEL[input.role]}${gainsApprover ? ": you can approve your team's access requests on the Approvals page" : ""}.`);
+  }
+  if (deptChanged) { data.departmentId = input.departmentId; changes.push(`Department: ${e.department.name} → ${dept!.name}`); told.push(`You've moved to ${dept!.name}.`); }
+  if (managerChanged) {
+    data.managerId = input.managerId;
+    changes.push(`Manager: ${await nameOf(c, e.managerId)} → ${await nameOf(c, input.managerId)}`);
+    if (input.managerId) told.push(`Your manager is now ${await nameOf(c, input.managerId)}.`);
+    notes.add(input.managerId, `${e.name} now reports to you.`);
+  }
+  if (location !== e.location) { data.location = location; changes.push(`Location: ${LOCATION_LABEL[e.location as Location] ?? e.location} → ${LOCATION_LABEL[location]}`); told.push(`Your location is now ${LOCATION_LABEL[location]}.`); }
+  if (title !== e.title && !told.length) told.push(`Your title is now ${title}.`);
+  if (Object.keys(data).length) {
+    ops.push({ t: "update", id: e.id, data });
+    ops.push({
+      t: "history",
+      data: {
+        employeeId: e.id, event: "MOVED",
+        oldTitle: e.title, newTitle: title, oldRole: e.role, newRole: input.role,
+        oldDepartmentId: e.departmentId, newDepartmentId: input.departmentId,
+        oldManagerId: e.managerId, newManagerId: input.managerId, oldLocation: e.location, newLocation: location,
+      },
+    });
+  }
+
+  // 2. Access: a new department means apps the new team can't have go, and its starter apps come.
+  if (deptChanged) {
+    const all = await apps(c);
+    const keep: string[] = [];
+    for (const g of e.grants) {
+      if (decideAccess({ departmentId: input.departmentId }, policyOf(g.app), false).kind === "NOT_ELIGIBLE") {
+        ops.push({ t: "revoke", employeeId: e.id, appId: g.appId });
+        changes.push(`Remove ${g.app.name} (not used by ${dept!.name})`);
+        told.push(`Your ${g.app.name} access was removed (${dept!.name} doesn't use it).`);
+        const install = await openInstall(c, e.id, g.appId);
+        if (install) {
+          ops.push({ t: "dropTicket", ticketId: install.id, note: `Not needed: moved to ${dept!.name}` });
+          changes.push(`Close ticket #${install.number}: ${g.app.name} no longer needs installing`);
+        }
+      } else keep.push(g.appId);
+    }
+    const add = birthright(all, input.departmentId).filter((a) => !keep.includes(a.id));
+    for (const a of add) ops.push({ t: "grant", employeeId: e.id, appId: a.id });
+    if (add.length) changes.push(`Give ${dept!.name} starter apps: ${add.map((a) => a.name).join(", ")}`);
+  }
+
+  // 3. Their own waiting requests: cancel what the new department can't have; send the rest to the new manager.
+  for (const r of e.approvalsRequested) {
+    if (deptChanged && decideAccess({ departmentId: input.departmentId }, policyOf(r.app), false).kind === "NOT_ELIGIBLE") {
+      ops.push({ t: "cancel", approvalId: r.id, note: `Cancelled: moved to ${dept!.name}` });
+      changes.push(`Cancel their ${r.app.name} request (not allowed in ${dept!.name})`);
+      told.push(`Your ${r.app.name} request was cancelled because ${dept!.name} can't use it.`);
+    } else if (managerChanged && !r.managerApprovedAt) {
+      const to = await approverFor(c, e.id, input.managerId, e.id);
+      if (to && to !== r.approverId) {
+        ops.push({ t: "reroute", approvalId: r.id, approverId: to });
+        changes.push(`Send their ${r.app.name} request to ${await nameOf(c, to)}`);
+        told.push(`Your ${r.app.name} request now goes to ${await nameOf(c, to)}.`);
+        notes.add(to, `${e.name}'s ${r.app.name} request is now waiting for you.`);
+      }
+    }
+  }
+
+  // 4. Their team: a manager who moves department or stops being a manager hands their reports up.
+  const handOver = deptChanged || losesApprover ? e.reports.filter((r) => !newReportIds.includes(r.id)) : [];
+  const managerAfter = new Map<string, string | null>();
+  for (const r of handOver) {
+    const to = e.managerId; // the person above them, before this change
+    ops.push({ t: "setManager", id: r.id, managerId: to });
+    managerAfter.set(r.id, to);
+    notes.add(r.id, `Your manager is now ${await nameOf(c, to)}.`);
+  }
+  if (handOver.length) changes.push(`Move ${handOver.length} report(s) to ${await nameOf(c, e.managerId)}: ${handOver.map((r) => r.name).join(", ")}`);
+
+  for (const r of newReports) {
+    ops.push({ t: "setManager", id: r.id, managerId: e.id });
+    managerAfter.set(r.id, e.id);
+    notes.add(r.id, `${e.name} is now your manager and approves your access requests.`);
+  }
+  if (newReports.length) told.push(`${newReports.map((r) => r.name).join(", ")} now ${newReports.length === 1 ? "reports" : "report"} to you.`);
+  if (newReports.length) changes.push(`${newReports.map((r) => r.name).join(", ")} now ${newReports.length === 1 ? "reports" : "report"} to ${e.name}`);
+  if (await loopAfterMove(c, e.id, input.managerId, managerAfter)) {
+    return { errors: [`This would make a reporting loop: ${await nameOf(c, input.managerId)} would end up reporting (directly or not) to ${e.name}. Choose a different manager or different reports.`], changes: [], ops: [] };
+  }
+
+  // 5. Requests waiting for a manager's decision follow the reporting line.
+  const affected = [...managerAfter.keys()];
+  const waiting = await c.approval.findMany({
+    where: {
+      status: "PENDING",
+      managerApprovedAt: null,
+      OR: [{ requesterId: { in: affected } }, ...(losesApprover ? [{ approverId: e.id }] : [])],
+    },
+    include: { app: true, requester: true },
+  });
+  for (const a of waiting) {
+    const mgr = managerAfter.has(a.requesterId) ? managerAfter.get(a.requesterId)! : a.requester.managerId;
+    const to = await approverFor(c, a.requesterId, mgr, losesApprover ? e.id : "");
+    if (to && to !== a.approverId) {
+      ops.push({ t: "reroute", approvalId: a.id, approverId: to });
+      changes.push(`Send ${a.requester.name}'s ${a.app.name} request to ${await nameOf(c, to)}`);
+      notes.add(a.requesterId, `Your ${a.app.name} request now goes to ${await nameOf(c, to)}.`);
+      notes.add(a.approverId, `${a.requester.name}'s ${a.app.name} request moved to ${await nameOf(c, to)}.`);
+      if (to === e.id) told.push(`${a.requester.name}'s ${a.app.name} request is waiting for you.`);
+      else notes.add(to, `${a.requester.name}'s ${a.app.name} request is now waiting for you.`);
+    }
+  }
+
+  // Tickets waiting for a manager's yes do too, including this person's own if their manager changed.
+  const waitingTickets = await c.ticket.findMany({
+    where: {
+      status: "AWAITING_APPROVAL",
+      OR: [{ requesterId: { in: [...affected, ...(managerChanged ? [e.id] : [])] } }, ...(losesApprover ? [{ approverId: e.id }] : [])],
+    },
+    include: { requester: true },
+  });
+  for (const t of waitingTickets) {
+    const mgr = t.requesterId === e.id ? input.managerId : managerAfter.has(t.requesterId) ? managerAfter.get(t.requesterId)! : t.requester.managerId;
+    const to = await approverFor(c, t.requesterId, mgr, losesApprover ? e.id : "");
+    if (!to || to === t.approverId) continue;
+    ops.push({ t: "rerouteTicket", ticketId: t.id, approverId: to });
+    changes.push(`Send ${t.requester.name}'s ticket #${t.number} to ${await nameOf(c, to)} for approval`);
+    if (t.requesterId === e.id) told.push(`Your ticket #${t.number} now waits for ${await nameOf(c, to)}.`);
+    else notes.add(t.requesterId, `Your ticket #${t.number} now waits for ${await nameOf(c, to)}.`);
+    if (to === e.id) told.push(`${t.requester.name}'s ticket #${t.number} is waiting for you.`);
+    else notes.add(to, `${t.requester.name}'s ticket #${t.number} is now waiting for you.`);
+  }
+
+  if (ops.length === 0) changes.push("Nothing changes.");
+  else {
+    notes.add(e.id, told.join(" ") || "Your job details were updated.");
+    ops.push(...notes.ops());
+    changes.push(`Notify ${notes.size} ${notes.size === 1 ? "person" : "people"} of what changed for them`);
+  }
+  return { errors, changes, ops };
+}
+
+// ---------------------------------------------------------------- Leaver
+
+export async function planLeave(c: Client, actor: Actor, input: LeaveInput): Promise<Plan> {
+  const changes: string[] = [];
+  const ops: Op[] = [];
+  const adminError = requireAdmin(actor);
+  if (adminError) return { errors: [adminError], changes, ops };
+
+  const e = await c.employee.findUnique({
+    where: { id: input.employeeId },
+    include: {
+      grants: { include: { app: true } },
+      reports: { where: { active: true } },
+      devices: true,
+      approvalsRequested: { where: { status: "PENDING" }, include: { app: true } },
+      ticketsAssigned: { where: { status: { in: ["OPEN", "IN_PROGRESS"] } }, orderBy: { number: "asc" } },
+    },
+  });
+  if (!e || !e.active) return { errors: ["This person has already left."], changes, ops };
+  if (e.id === actor.id) return { errors: ["You can't offboard yourself. Ask another IT admin."], changes, ops };
+  if (e.role === "IT_ADMIN" && (await itAdminCount(c, e.id)) === 0) return { errors: ["This is the last IT admin; make someone else an IT admin first."], changes, ops };
+
+  ops.push({ t: "update", id: e.id, data: { active: false } });
+  ops.push({ t: "history", data: { employeeId: e.id, event: "LEFT", oldTitle: e.title, oldRole: e.role, oldDepartmentId: e.departmentId, oldManagerId: e.managerId, oldLocation: e.location } });
+  changes.push(`Sign ${e.name} out everywhere and block sign-in`);
+  const notes = new Notes();
+  const dropped = new Set<string>();
+  for (const g of e.grants) {
+    ops.push({ t: "revoke", employeeId: e.id, appId: g.appId });
+    const install = await openInstall(c, e.id, g.appId);
+    if (!install) continue;
+    dropped.add(install.id);
+    ops.push({ t: "dropTicket", ticketId: install.id, note: "Not needed: left the company" });
+    changes.push(`Close ticket #${install.number}: ${g.app.name} no longer needs installing`);
+  }
+  if (e.grants.length) changes.push(`Remove all access: ${e.grants.map((g) => g.app.name).join(", ")}`);
+  for (const r of e.approvalsRequested) ops.push({ t: "cancel", approvalId: r.id, note: "Cancelled: left the company" });
+  if (e.approvalsRequested.length) changes.push(`Cancel their waiting requests: ${e.approvalsRequested.map((r) => r.app.name).join(", ")}`);
+
+  const managerAfter = new Map<string, string | null>();
+  for (const r of e.reports) {
+    ops.push({ t: "setManager", id: r.id, managerId: e.managerId });
+    managerAfter.set(r.id, e.managerId);
+    notes.add(r.id, `${e.name} has left. Your manager is now ${await nameOf(c, e.managerId)}.`);
+  }
+  if (e.reports.length) changes.push(`Move ${e.reports.length} report(s) to ${await nameOf(c, e.managerId)}`);
+
+  const waiting = await c.approval.findMany({
+    where: { status: "PENDING", managerApprovedAt: null, approverId: e.id },
+    include: { app: true, requester: true },
+  });
+  for (const a of waiting) {
+    const mgr = managerAfter.has(a.requesterId) ? managerAfter.get(a.requesterId)! : a.requester.managerId;
+    const to = await approverFor(c, a.requesterId, mgr, e.id);
+    if (to) {
+      ops.push({ t: "reroute", approvalId: a.id, approverId: to });
+      changes.push(`Send ${a.requester.name}'s ${a.app.name} request to ${await nameOf(c, to)}`);
+      notes.add(a.requesterId, `Your ${a.app.name} request now goes to ${await nameOf(c, to)}.`);
+      notes.add(to, `${a.requester.name}'s ${a.app.name} request is now waiting for you.`);
+    }
+  }
+  // The same for tickets waiting for them. Their own requests for new things are no longer needed.
+  const waitingTickets = await c.ticket.findMany({ where: { status: "AWAITING_APPROVAL", approverId: e.id }, include: { requester: true } });
+  for (const t of waitingTickets) {
+    const mgr = managerAfter.has(t.requesterId) ? managerAfter.get(t.requesterId)! : t.requester.managerId;
+    const to = await approverFor(c, t.requesterId, mgr, e.id);
+    if (!to) continue;
+    ops.push({ t: "rerouteTicket", ticketId: t.id, approverId: to });
+    changes.push(`Send ${t.requester.name}'s ticket #${t.number} to ${await nameOf(c, to)} for approval`);
+    notes.add(t.requesterId, `Your ticket #${t.number} now waits for ${await nameOf(c, to)}.`);
+    notes.add(to, `${t.requester.name}'s ticket #${t.number} is now waiting for you.`);
+  }
+  const ownRequests = await c.ticket.findMany({
+    where: { requesterId: e.id, approverId: { not: null }, status: { in: ["AWAITING_APPROVAL", "OPEN", "IN_PROGRESS"] } },
+  });
+  for (const t of ownRequests) {
+    dropped.add(t.id);
+    ops.push({ t: "dropTicket", ticketId: t.id, note: "Not needed: left the company" });
+  }
+  if (ownRequests.length) changes.push(`Close their ticket requests: ${ownRequests.map((t) => `#${t.number}`).join(", ")}`);
+  notes.add(e.managerId, `${e.name} has left the company. Their access has been removed.`);
+
+  // Tickets they were working on go back to the IT queue, so they don't wait on someone who has left.
+  const toHandBack = e.ticketsAssigned.filter((t) => !dropped.has(t.id));
+  for (const t of toHandBack) {
+    ops.push({ t: "unassign", ticketId: t.id });
+    if (t.requesterId !== e.id) notes.add(t.requesterId, `Ticket #${t.number} will be picked up by someone else in IT (${e.name} has left).`);
+  }
+  if (toHandBack.length) {
+    changes.push(`Return ${toHandBack.length} open ticket(s) assigned to them to the IT queue: ${toHandBack.map((t) => `#${t.number}`).join(", ")}`);
+  }
+
+  if (e.devices.length) {
+    const list = e.devices.map((d) => `${d.model} (${d.serial})`).join(", ");
+    ops.push({
+      t: "ticket", category: "HARDWARE", priority: "MEDIUM",
+      title: `Leaver: collect devices from ${e.name}`,
+      description: `${e.name} has left. Collect and wipe: ${list}.`,
+      requesterId: personId(actor) ?? e.id,
+    });
+    changes.push(`Open a ticket to collect and wipe ${e.devices.length} device(s)`);
+  }
+  ops.push(...notes.ops());
+  if (notes.size) changes.push(`Notify ${notes.size} ${notes.size === 1 ? "person" : "people"} of what changed for them`);
+  return { errors: [], changes, ops };
+}
+
+// ---------------------------------------------------------------- Apply
+
+async function run(tx: TransactionClient, actor: Actor, ops: Op[]) {
+  for (const op of ops) {
+    switch (op.t) {
+      case "create":
+        await tx.employee.create({ data: op.data });
+        break;
+      case "update":
+        await tx.employee.update({ where: { id: op.id }, data: op.data });
+        break;
+      case "setManager":
+        await tx.employee.update({ where: { id: op.id }, data: { managerId: op.managerId } });
+        break;
+      case "grant":
+        await tx.grant.upsert({
+          where: { employeeId_appId: { employeeId: op.employeeId, appId: op.appId } },
+          create: { employeeId: op.employeeId, appId: op.appId, source: "BIRTHRIGHT" },
+          update: {},
+        });
+        break;
+      case "revoke":
+        await tx.grant.deleteMany({ where: { employeeId: op.employeeId, appId: op.appId } });
+        break;
+      case "reroute":
+        await tx.approval.update({ where: { id: op.approvalId }, data: { approverId: op.approverId } });
+        break;
+      case "cancel":
+        await tx.approval.update({
+          where: { id: op.approvalId },
+          data: { status: "DENIED", decisionNote: op.note, decidedById: personId(actor), decidedAt: new Date() },
+        });
+        break;
+      case "unassign":
+        await tx.ticket.update({ where: { id: op.ticketId }, data: { assigneeId: null, status: "OPEN" } });
+        break;
+      case "dropTicket":
+        await tx.ticket.update({ where: { id: op.ticketId }, data: { status: "CLOSED", resolvedAt: new Date(), closedAs: "NOT_NEEDED", closeNote: op.note } });
+        break;
+      case "rerouteTicket":
+        await tx.ticket.update({ where: { id: op.ticketId }, data: { approverId: op.approverId } });
+        break;
+      case "ticket":
+        await openTicket(tx, { title: op.title, description: op.description, category: op.category, priority: op.priority, requesterId: op.requesterId });
+        break;
+      case "history":
+        await tx.roleHistory.create({ data: { ...op.data, source: isHr(actor) ? "HR_SYNC" : "PEOPLE_PAGE", changedById: personId(actor) } });
+        break;
+      case "notify":
+        await tx.notification.create({ data: { employeeId: op.employeeId, text: op.text.slice(0, 1000) } });
+        break;
+    }
+  }
+}
+
+async function apply(
+  action: "jml_join" | "jml_move" | "jml_leave",
+  actor: Actor,
+  input: unknown,
+  plan: (c: Client) => Promise<Plan>,
+  subjectId: string | null,
+): Promise<JmlResult> {
+  const result = await db.$transaction(async (tx) => {
+    const p = await plan(tx); // planned again on the state right now, not the one the preview saw
+    if (p.errors.length) return { ok: false, message: p.errors.join(" "), changes: [] };
+    await run(tx, actor, p.ops);
+    return { ok: true, message: "Done.", changes: p.changes };
+  });
+  // The audit log names an employee. For HR events that's the person changed, and the source says HR.
+  const who = personId(actor) ?? subjectId;
+  if (!who) return result;
+  await db.auditLog.create({
+    data: {
+      actorId: who,
+      action: isHr(actor) ? `${action}:hr_sync` : action,
+      input: JSON.stringify(input),
+      outcome: result.ok ? "SUCCESS" : "DENIED_BY_POLICY",
+      detail: (result.ok ? result.changes.join("; ") : result.message).slice(0, 1000),
+    },
+  });
+  return result;
+}
+
+export async function applyJoin(actor: Actor, input: JoinInput) {
+  const result = await apply("jml_join", actor, input, (c) => planJoin(c, actor, input), null);
+  const created = result.ok ? await db.employee.findUnique({ where: { email: input.email.trim().toLowerCase() }, select: { id: true } }) : null;
+  // The joiner didn't exist when apply() ran, so an HR-made join is logged here, against them.
+  if (created && isHr(actor)) {
+    await db.auditLog.create({ data: { actorId: created.id, action: "jml_join:hr_sync", input: JSON.stringify(input), outcome: "SUCCESS", detail: result.changes.join("; ").slice(0, 1000) } });
+  }
+  return { ...result, employeeId: created?.id };
+}
+export const applyMove = (actor: Actor, input: MoveInput) => apply("jml_move", actor, input, (c) => planMove(c, actor, input), input.employeeId);
+export const applyLeave = (actor: Actor, input: LeaveInput) => apply("jml_leave", actor, input, (c) => planLeave(c, actor, input), input.employeeId);
