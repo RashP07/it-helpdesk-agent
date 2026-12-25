@@ -192,7 +192,7 @@ describe("a stranger", () => {
     expect(await signedInAs()).toBeNull();
     // Sessions made in development don't work in a live app that shares the same secret and database.
     expect(await userForSession({ employeeId: meera.id })).toBeNull();
-    const noraTest = await allCompaniesDb.account.findFirstOrThrow({ where: { issuer: TEST_ISSUER } });
+    const noraTest = await allCompaniesDb.account.findFirstOrThrow({ where: { issuer: TEST_ISSUER, employeeId: nora.id } });
     expect(await userForSession({ employeeId: nora.id, accountId: noraTest.id })).toBeNull();
     vi.stubEnv("NODE_ENV", "development");
     expect((await userForSession({ employeeId: nora.id, accountId: noraTest.id }))?.id).toBe(nora.id);
@@ -291,7 +291,7 @@ describe("a new company", () => {
     expect((await trip("google", { kind: "signup" }, who)).to).toBe("/signup/company");
     expect(await signedInAs()).toBeNull();
     expect((await startCompany({ errors: {} }, form({ ...details, company: "" }))).errors.company).toBeTruthy();
-    expect(await goes(startCompany({ errors: {} }, form(details)))).toBe("/settings");
+    expect(await goes(startCompany({ errors: {} }, form(details)))).toBe("/home");
     const asha = (await userForSession(await readSession()))!;
     expect(asha).toMatchObject({ role: "IT_ADMIN", orgAdmin: true, org: { name: "Northwind" }, email: "asha@northwind.test" });
     const db = dbFor(asha.org.id);

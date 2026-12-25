@@ -1,25 +1,17 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { KeyIcon, PlusIcon, TrashIcon } from "@phosphor-icons/react";
 import {
   Badge, Button, Callout, Card, CheckboxChoice, CopyButton, Dialog, DialogClose, Field, IconButton, Input, Select, SwitchChoice,
-  Table, TableBody, TableCell, TableHead, TableHeader, TableRow, toast,
+  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components";
 import type { Risk } from "@/lib/domain";
-import type { AppInput, Result } from "@/lib/settings";
-import { addDepartment, addOffice, makeHrKey, removeApp, removeDepartment, removeHrKey, removeOffice, saveApp, setOrgAdmin } from "./actions";
-
-function useRun() {
-  const [pending, start] = useTransition();
-  const run = (act: () => Promise<Result>, after?: () => void) =>
-    start(async () => {
-      const r = await act();
-      toast(r.message, { tone: r.ok ? "success" : "danger" });
-      if (r.ok) after?.();
-    });
-  return { pending, run };
-}
+import type { AppInput } from "@/lib/settings";
+import type { PersonOption } from "../people/actions";
+import { PersonPicker } from "../person-picker";
+import { useRun } from "../use-run";
+import { addDepartment, addOffice, makeHrKey, removeApp, removeDepartment, removeHrKey, removeOffice, saveApp, setBackupApprover, setOrgAdmin } from "./actions";
 
 type Item = { id: string; name: string; note?: string };
 
@@ -109,8 +101,8 @@ export function NameList({ kind, items }: { kind: "office" | "department"; items
   );
 }
 
-export function Admins({ admins, others, me }: { admins: Item[]; others: { value: string; label: string; meta?: string }[]; me: string }) {
-  const [who, setWho] = useState("");
+export function Admins({ admins, me }: { admins: Item[]; me: string }) {
+  const [who, setWho] = useState<PersonOption | null>(null);
   const { pending, run } = useRun();
   return (
     <div className="flex flex-col gap-3">
@@ -125,12 +117,30 @@ export function Admins({ admins, others, me }: { admins: Item[]; others: { value
           ))}
         </ul>
       </Card>
-      {others.length > 0 && (
-        <div className="flex items-end gap-2">
-          <div className="min-w-0 flex-1"><Select label="Make someone a company admin" value={who} onValueChange={setWho} groups={[{ options: [{ value: "", label: "Choose a person" }, ...others] }]} showMeta /></div>
-          <Button variant="secondary" icon={<PlusIcon />} disabled={pending || !who} onClick={() => run(() => setOrgAdmin(who, true), () => setWho(""))}>Add</Button>
-        </div>
-      )}
+      <div className="flex items-end gap-2">
+        <div className="min-w-0 flex-1"><PersonPicker label="Make someone a company admin" value={who} onChange={setWho} exclude={admins.map((a) => a.id)} /></div>
+        <Button variant="secondary" icon={<PlusIcon />} disabled={pending || !who} onClick={() => run(() => setOrgAdmin(who!.value, true), () => setWho(null))}>Add</Button>
+      </div>
+    </div>
+  );
+}
+
+/** Who decides requests from people without a manager. */
+export function BackupApprover({ current }: { current: Item | null }) {
+  const [who, setWho] = useState<PersonOption | null>(null);
+  const { pending, run } = useRun();
+  if (current) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="m-0 text-small text-ink-2">{current.name}, {current.note}</p>
+        <Button variant="secondary" disabled={pending} onClick={() => run(() => setBackupApprover(null))}>Remove</Button>
+      </div>
+    );
+  }
+  return (
+    <div className="flex items-end gap-2">
+      <div className="min-w-0 flex-1"><PersonPicker label="Backup approver" placeholder="Search managers and IT admins" value={who} onChange={setWho} approversOnly /></div>
+      <Button variant="secondary" disabled={pending || !who} onClick={() => run(() => setBackupApprover(who!.value), () => setWho(null))}>Choose</Button>
     </div>
   );
 }

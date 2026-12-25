@@ -1,9 +1,10 @@
 // Chat rate limits (Stage 12): every message costs money, so nobody can run up the bill.
 //
 // - Per person: RATE_LIMIT_PER_HOUR messages in any 60 minutes (default 20).
-// - Each company together: RATE_LIMIT_TOTAL_PER_HOUR (default 300), so one busy company can't lock out
-//   another. The demo lets anyone sign in as
-//   any demo user, so the per-person limit alone isn't enough.
+// - Each company together, so one busy company can't lock out another: RATE_LIMIT_TOTAL_PER_HOUR (default
+//   300), or 2 for each person who has connected their account if that's more, up to 5,000. Only connected
+//   accounts count: uploading a long list of made-up people doesn't raise it. The demo lets anyone sign in
+//   as any demo user, so the per-person limit alone isn't enough.
 //
 // Counted from the saved chat messages, so it holds across server restarts and several servers.
 // Two messages sent at the very same moment can both get through at the limit; that's acceptable.
@@ -18,7 +19,7 @@ function limit(name: string, fallback: number) {
   return Number.isInteger(n) && n > 0 ? n : fallback;
 }
 export const perUserLimit = () => limit("RATE_LIMIT_PER_HOUR", 20);
-export const totalLimit = () => limit("RATE_LIMIT_TOTAL_PER_HOUR", 300);
+export const totalLimit = (connected: number) => Math.max(limit("RATE_LIMIT_TOTAL_PER_HOUR", 300), Math.min(connected * 2, 5000));
 
 export type LimitCheck =
   | { ok: true; remaining: number }
@@ -39,7 +40,7 @@ export async function checkChatLimit(user: CurrentUser, now = new Date()): Promi
   const since = new Date(now.getTime() - HOUR);
   const mine = { role: "user", createdAt: { gte: since }, conversation: { employeeId: user.id } };
   const all = { role: "user", createdAt: { gte: since } };
-  const [myCount, allCount] = await Promise.all([db.message.count({ where: mine }), db.message.count({ where: all })]);
+  const [myCount, allCount, connected] = await Promise.all([db.message.count({ where: mine }), db.message.count({ where: all }), db.account.count()]);
 
   const userMax = perUserLimit();
   if (myCount >= userMax) {
@@ -47,7 +48,7 @@ export async function checkChatLimit(user: CurrentUser, now = new Date()): Promi
     const retry = wait(oldest?.createdAt, now);
     return { ok: false, retryAfterSeconds: retry, message: `You've sent ${userMax} messages in the last hour, which is the limit. You can send more in ${inWords(retry)}. For something urgent, call the IT desk.` };
   }
-  if (allCount >= totalLimit()) {
+  if (allCount >= totalLimit(connected)) {
     const oldest = await db.message.findFirst({ where: all, orderBy: { createdAt: "asc" }, select: { createdAt: true } });
     const retry = wait(oldest?.createdAt, now);
     return { ok: false, retryAfterSeconds: retry, message: `The assistant is handling a lot of messages right now. Please try again in ${inWords(retry)}.` };

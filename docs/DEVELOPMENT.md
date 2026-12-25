@@ -50,6 +50,14 @@ Adding a table: give it `orgId`, relations that include it, and a row in `prisma
 - **Ending it:** resetting a sign-in or offboarding someone deletes their account link, which ends their open sessions on the next click.
 - **Demo people and test accounts** exist only in `pnpm dev`. A built app refuses them, and refuses sessions made with them.
 
+## Setting up a company
+
+- **Home** (`src/lib/setup.ts`) shows totals and a checklist that ticks itself from the data. Steps can be skipped.
+- **Uploads** (`src/lib/upload/`): CSV or Excel, up to 10,000 rows and 2 MB, for people, devices and who has which app. Read the file, match its columns, ask once about unknown names, preview, then bring it in. The preview changes nothing; the plan is made again before saving. Rows that can't be settled wait on the "To fix" page. Uploading the same file again changes nothing.
+- **Existing staff** come in without tickets, messages or sign-ins. New joiners still go through **New joiner**, which opens the laptop ticket.
+- **Help articles** (`src/lib/docs/articles.ts`) are written in the app and used by the agent at once. `pnpm docs:ingest` loads the demo companies' articles from files and leaves articles edited in the app alone.
+- **Approvals when someone is away** (`src/lib/cover.ts`): a stand-in for chosen dates, then the company's backup approver. Nobody decides their own request.
+
 ## Chat with the agent in the terminal
 
 ```bash
@@ -128,7 +136,7 @@ Drives the real app in a hidden Edge or Chrome window, on its own database (`dem
 
 ```
 src/
-├── app/(app)/           pages: chat, requests, approvals, tickets, people, audit
+├── app/(app)/           pages: home, chat, requests, approvals, tickets, people, devices, articles, audit, settings
 ├── app/api/             chat (streams the agent's steps), hr-webhook
 ├── components/          Caret UI components (copied in as source)
 └── lib/
@@ -139,7 +147,10 @@ src/
     ├── approvals.ts     two-step approvals
     ├── tickets.ts       IT tickets, including "install this app"
     ├── jml.ts           joiners, movers and leavers
-    ├── docs/            help-article search
+    ├── upload/          staff, device and app lists from CSV or Excel
+    ├── cover.ts         stand-in and backup approvers
+    ├── setup.ts         the Home page's totals and checklist
+    ├── docs/            help articles: writing and search
     └── llm.ts           the only file that talks to the AI provider
 prisma/                  database schema, migrations and the two fictional companies
 docs/kb/, kb-globex/     the help articles the agent may quote

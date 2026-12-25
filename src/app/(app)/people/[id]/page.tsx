@@ -4,12 +4,17 @@ import { notFound } from "next/navigation";
 import { Badge, Callout, Card, KeyValue, KeyValueItem } from "@/components";
 import { dbFor, type OrgDb } from "@/lib/db";
 import { requirePage } from "@/lib/auth/current-user";
+import { isoDay, waitingFor, withStandIn } from "@/lib/cover";
 import type { Role } from "@/lib/domain";
+import { APPROVER_ROLES } from "@/lib/permissions";
 import { Loading, NoAccess, PageShell } from "../../page-shell";
 import { RoleBadge, TEXT_LINK } from "../../people";
 import { formOptions } from "../options";
 import { MoveForm } from "../move-form";
 import { LeaveButton } from "../leave-button";
+import { JoinForm } from "../join-form";
+import { DetailsForm, PersonApps } from "../person-forms";
+import { StandInCard } from "../../stand-in-card";
 import { SignInCard, type SignInState } from "../sign-in-card";
 
 type Props = { params: Promise<{ id: string }> };
@@ -32,10 +37,11 @@ async function PersonContent({ params }: Props) {
     where: { id },
     include: {
       department: true,
-      manager: { select: { id: true, name: true } },
+      manager: { select: { id: true, name: true, title: true } },
+      standIn: { select: { name: true } },
       reports: { where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true, title: true } },
       grants: { include: { app: true }, orderBy: { app: { name: "asc" } } },
-      approvalsRequested: { where: { status: "PENDING" }, include: { app: true, approver: true } },
+      approvalsRequested: { where: { status: "PENDING" }, include: { app: true, approver: withStandIn } },
       devices: true,
       account: true,
       invite: true,
@@ -48,7 +54,11 @@ async function PersonContent({ params }: Props) {
   const signIn: SignInState = p.account
     ? { kind: "connected", email: p.account.email, via: p.account.issuer.includes("google") ? "Google" : p.account.issuer.includes("microsoft") ? "Microsoft" : "a test account" }
     : p.invite && p.invite.expiresAt > new Date() ? { kind: "invited", until: p.invite.expiresAt.toISOString().slice(0, 10) } : { kind: "none" };
-  const options = p.active && !self ? await formOptions(user) : null;
+  const options = self ? null : await formOptions(user);
+  const apps = p.active ? await db.app.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true, risk: true } }) : [];
+  const has = new Set(p.grants.map((g) => g.appId));
+  // Someone's place while they're away: only for people who decide requests.
+  const cover = p.standIn && p.standInFrom && p.standInUntil && isoDay(p.standInUntil) >= isoDay(new Date()) ? { name: p.standIn.name, from: isoDay(p.standInFrom), until: isoDay(p.standInUntil) } : null;
 
   return (
     <PageShell title={p.name}>
@@ -71,11 +81,9 @@ async function PersonContent({ params }: Props) {
               <span key={r.id}>{i > 0 && ", "}<Link className={TEXT_LINK} href={`/people/${r.id}`}>{r.name}</Link></span>
             )) : "No reports"}
           </KeyValueItem>
-          <KeyValueItem label="Apps">
-            <span className="flex flex-wrap gap-1">{p.grants.length ? p.grants.map((g) => <Badge key={g.appId}>{g.app.name}</Badge>) : "None"}</span>
-          </KeyValueItem>
+          <KeyValueItem label="Employee number">{p.employeeNumber ?? "Not set"}</KeyValueItem>
           <KeyValueItem label="Waiting requests">
-            {p.approvalsRequested.length ? p.approvalsRequested.map((a) => `${a.app.name} (with ${a.approver.name})`).join(", ") : "None"}
+            {p.approvalsRequested.length ? p.approvalsRequested.map((a) => `${a.app.name} (with ${waitingFor(a.approver)})`).join(", ") : "None"}
           </KeyValueItem>
           <KeyValueItem label="Devices">{p.devices.map((d) => `${d.model} (${d.serial})`).join(", ") || "None"}</KeyValueItem>
         </KeyValue>
@@ -88,10 +96,38 @@ async function PersonContent({ params }: Props) {
         </section>
       )}
 
+      <section className="flex flex-col gap-3">
+        <h2 className="font-heading">Name and email</h2>
+        <DetailsForm key={`${p.name}|${p.email}|${p.employeeNumber}`} person={{ id: p.id, name: p.name, email: p.email, employeeNumber: p.employeeNumber }} connected={!!p.account} />
+      </section>
+
+      {p.active && (
+        <section className="flex flex-col gap-3">
+          <h2 className="font-heading">Apps</h2>
+          <p className="m-0 text-small text-ink-2">What they have now. Record an app here only if they had it before you started using this system: it skips the approval.</p>
+          <PersonApps employeeId={p.id} has={p.grants.map((g) => g.app)} others={apps.filter((a) => !has.has(a.id))} />
+        </section>
+      )}
+
+      {p.active && APPROVER_ROLES.includes(p.role as Role) && (
+        <section className="flex flex-col gap-3">
+          <h2 className="font-heading">When they&apos;re away</h2>
+          <p className="m-0 text-small text-ink-2">Someone who can decide their team&apos;s requests on those days.</p>
+          <StandInCard employeeId={p.id} who={p.name} current={cover} today={isoDay(new Date())} />
+        </section>
+      )}
+
       <History db={db} rows={p.roleHistory} />
 
       {!p.active ? (
-        <Callout tone="neutral" title={`${p.name} has left`}>Their sign-in is blocked and their access was removed.</Callout>
+        <>
+          <Callout tone="neutral" title={`${p.name} has left`}>Their sign-in is blocked and their access was removed.</Callout>
+          <section className="flex flex-col gap-3">
+            <h2 className="font-heading">Rejoin</h2>
+            <p className="m-0 text-small text-ink-2">If they come back, this record is used again with its history, and they get the starter apps of their new department. If someone new has the same email, change the email above first and add them as a new joiner.</p>
+            <JoinForm options={options!} rejoin={{ id: p.id, name: p.name, email: p.email, title: p.title, departmentId: p.departmentId, location: p.location }} />
+          </section>
+        </>
       ) : self ? (
         <Callout tone="info" title="This is you">You can&apos;t change your own job or offboard yourself. Ask another IT admin.</Callout>
       ) : (
@@ -100,7 +136,7 @@ async function PersonContent({ params }: Props) {
             <h2 className="font-heading">Change job</h2>
             <p className="m-0 text-small text-ink-2">New title, role, department or manager. Promote someone to manager to give them a team and the Approvals page.</p>
             <MoveForm
-              person={{ id: p.id, name: p.name, title: p.title, role: p.role as Role, departmentId: p.departmentId, managerId: p.managerId, location: p.location, reportIds: p.reports.map((r) => r.id) }}
+              person={{ id: p.id, name: p.name, title: p.title, role: p.role as Role, departmentId: p.departmentId, manager: p.manager && { value: p.manager.id, label: p.manager.name, meta: p.manager.title }, location: p.location, reportIds: p.reports.map((r) => r.id) }}
               options={options!}
             />
           </section>
@@ -139,6 +175,8 @@ async function History({ db, rows }: { db: OrgDb; rows: HistoryRow[] }) {
 
   function lines(r: HistoryRow) {
     if (r.event === "JOINED") return [`Joined as ${r.newTitle} (${ROLE_NAME[r.newRole ?? ""] ?? r.newRole}) in ${dept(r.newDepartmentId)}, ${loc(r.newLocation)}`];
+    if (r.event === "REJOINED") return [`Came back as ${r.newTitle} (${ROLE_NAME[r.newRole ?? ""] ?? r.newRole}) in ${dept(r.newDepartmentId)}, ${loc(r.newLocation)}`];
+    if (r.event === "ADDED") return [`Added from an uploaded list: ${r.newTitle} in ${dept(r.newDepartmentId)}, ${loc(r.newLocation)}`];
     if (r.event === "LEFT") return ["Left the company"];
     const out: string[] = [];
     if (r.oldTitle !== r.newTitle) out.push(`Title: ${r.oldTitle} → ${r.newTitle}`);

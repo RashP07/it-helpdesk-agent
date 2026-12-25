@@ -3,6 +3,7 @@ import { Badge, Card, CardText, Table, TableBody, TableCell, TableHead, TableHea
 import { dbFor } from "@/lib/db";
 import { requirePage } from "@/lib/auth/current-user";
 import { statusText, stepOf } from "@/lib/approvals";
+import { withStandIn } from "@/lib/cover";
 import { ticketStatus } from "@/lib/tickets";
 import { Loading, NoAccess, PageShell } from "../page-shell";
 import { MarkRead } from "./mark-read";
@@ -32,10 +33,10 @@ async function RequestsContent() {
   const [access, tickets] = await Promise.all([
     db.approval.findMany({
       where: { requesterId: user.id },
-      include: { app: true, approver: true, installTicket: true },
+      include: { app: true, approver: withStandIn, managerApprovedBy: true, decidedBy: true, installTicket: true },
       orderBy: { createdAt: "desc" },
     }),
-    db.ticket.findMany({ where: { requesterId: user.id }, include: { approver: true }, orderBy: { createdAt: "desc" } }),
+    db.ticket.findMany({ where: { requesterId: user.id }, include: { approver: withStandIn }, orderBy: { createdAt: "desc" } }),
   ]);
   const updates = await db.notification.findMany({ where: { employeeId: user.id }, orderBy: { createdAt: "desc" }, take: 8 });
   const unread = updates.filter((u) => !u.readAt).length;
@@ -88,9 +89,9 @@ async function RequestsContent() {
                     <TableCell>{a.app.name}</TableCell>
                     <TableCell truncate className="min-w-40">{a.reason}</TableCell>
                     <TableCell>
-                      {a.approver.name}
+                      {(a.managerApprovedBy ?? a.decidedBy ?? a.approver).name}
                       {a.needsItReview && <span className="text-ink-3">, then IT</span>}
-                      {itStep && <div className="text-caption text-ink-3">{a.approver.name} approved</div>}
+                      {itStep && <div className="text-caption text-ink-3">{a.managerApprovedBy?.name} approved</div>}
                     </TableCell>
                     <TableCell>{day(a.createdAt)}</TableCell>
                     <TableCell>

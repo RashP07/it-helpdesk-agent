@@ -34,11 +34,11 @@ async function main() {
       },
     });
     const laptop = e.devices[0];
-    const warranty = laptop.warrantyEndsAt > new Date() ? "in warranty" : "OUT OF WARRANTY";
+    const warranty = !laptop.warrantyEndsAt ? "not known" : laptop.warrantyEndsAt > new Date() ? "in warranty" : "OUT OF WARRANTY";
     console.log(`  ${e.name} — ${e.title} (${e.role}), ${e.department.name}, ${e.location}`);
     console.log(`     manager: ${e.manager?.name ?? "—"} · direct reports: ${e._count.reports}`);
     console.log(`     apps: ${e.grants.map((g) => g.appId).sort().join(", ")}`);
-    console.log(`     laptop: ${laptop.model} ${laptop.serial}, warranty to ${laptop.warrantyEndsAt.toISOString().slice(0, 10)} (${warranty})`);
+    console.log(`     laptop: ${laptop.model} ${laptop.serial}, warranty to ${laptop.warrantyEndsAt?.toISOString().slice(0, 10) ?? "?"} (${warranty})`);
   }
 
   console.log("\n== Access policies");

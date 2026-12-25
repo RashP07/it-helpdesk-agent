@@ -2,16 +2,19 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ChatCircleDotsIcon, CheckSquareOffsetIcon, GearIcon, ListMagnifyingGlassIcon, TicketIcon, TrayIcon, UsersThreeIcon } from "@phosphor-icons/react";
+import { BookOpenTextIcon, ChatCircleDotsIcon, CheckSquareOffsetIcon, GearIcon, HouseIcon, LaptopIcon, ListMagnifyingGlassIcon, TicketIcon, TrayIcon, UsersThreeIcon } from "@phosphor-icons/react";
 import { NavGroup, NavItem } from "@/components";
 import type { PageId } from "@/lib/permissions";
 
 const ICONS: Record<PageId, React.ReactNode> = {
+  home: <HouseIcon />,
   chat: <ChatCircleDotsIcon />,
   requests: <TrayIcon />,
   approvals: <CheckSquareOffsetIcon />,
   tickets: <TicketIcon />,
   people: <UsersThreeIcon />,
+  devices: <LaptopIcon />,
+  articles: <BookOpenTextIcon />,
   audit: <ListMagnifyingGlassIcon />,
   settings: <GearIcon />,
 };

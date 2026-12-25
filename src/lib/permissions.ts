@@ -4,17 +4,20 @@ import type { Risk, Role } from "./domain";
 
 // ---------------------------------------------------------------- Pages (Stage 3)
 
-export type PageId = "chat" | "requests" | "approvals" | "tickets" | "people" | "audit" | "settings";
+export type PageId = "chat" | "requests" | "approvals" | "tickets" | "home" | "people" | "devices" | "articles" | "audit" | "settings";
 
 /** What decides someone's pages: their role, and whether they're also a company admin. */
 export type Viewer = { role: Role; orgAdmin: boolean };
 
 export const PAGES: Record<PageId, { label: string; href: string; roles: readonly Role[]; orgAdmins?: true }> = {
+  home: { label: "Home", href: "/home", roles: ["IT_ADMIN"], orgAdmins: true },
   chat: { label: "Chat", href: "/chat", roles: ["EMPLOYEE", "MANAGER", "IT_ADMIN"] },
   requests: { label: "My requests", href: "/requests", roles: ["EMPLOYEE", "MANAGER", "IT_ADMIN"] },
   approvals: { label: "Approvals", href: "/approvals", roles: ["MANAGER", "IT_ADMIN"] },
   tickets: { label: "Tickets", href: "/tickets", roles: ["IT_ADMIN"] },
   people: { label: "People", href: "/people", roles: ["IT_ADMIN"], orgAdmins: true },
+  devices: { label: "Devices", href: "/devices", roles: ["IT_ADMIN"], orgAdmins: true },
+  articles: { label: "Help articles", href: "/articles", roles: ["IT_ADMIN"], orgAdmins: true },
   audit: { label: "Audit log", href: "/audit", roles: ["IT_ADMIN"], orgAdmins: true },
   settings: { label: "Settings", href: "/settings", roles: [], orgAdmins: true },
 };

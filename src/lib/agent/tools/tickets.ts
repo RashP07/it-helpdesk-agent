@@ -3,7 +3,7 @@ import { dbFor } from "@/lib/db";
 import { openTicket, ticketStatus } from "@/lib/tickets";
 import { TICKET_CATEGORIES, TICKET_PRIORITIES, TICKET_STATUSES } from "@/lib/domain";
 import { defineTool } from "../types";
-import { findApprover } from "./helpers";
+import { findApprover, withStandIn } from "@/lib/cover";
 
 export const createTicket = defineTool({
   name: "create_ticket",
@@ -27,7 +27,7 @@ export const createTicket = defineTool({
       const ticket = await openTicket(dbFor(user.org.id), { ...input, requesterId: user.id, status: "AWAITING_APPROVAL", approverId: approver.id });
       return {
         outcome: "PENDING_APPROVAL",
-        message: `Ticket #${ticket.number} ("${ticket.title}") was sent to ${approver.name} for approval. Once approved, it goes to the IT team.`,
+        message: `Ticket #${ticket.number} ("${ticket.title}") was sent to ${approver.label} for approval. Once approved, it goes to the IT team.`,
         data: { number: ticket.number },
       };
     }
@@ -43,7 +43,7 @@ export const listMyTickets = defineTool({
   async run({ status }, { user }) {
     const tickets = await dbFor(user.org.id).ticket.findMany({
       where: { requesterId: user.id, ...(status ? { status: status === "OPEN" ? { in: ["OPEN", "AWAITING_APPROVAL"] } : status } : {}) },
-      include: { approver: true },
+      include: { approver: withStandIn },
       orderBy: { createdAt: "desc" },
       take: 20,
     });

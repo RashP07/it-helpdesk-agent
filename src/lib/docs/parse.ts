@@ -27,20 +27,38 @@ export function parseDoc(slug: string, raw: string): ParsedDoc {
     throw new Error(`${slug}: front matter needs roles (all, or e.g. MANAGER, IT_ADMIN).`);
   }
 
-  // One section per "## heading". Text before the first heading is an "Overview".
+  return { slug, title: meta.title, roles, sections: sectionsOf(match[2]) };
+}
+
+/** Longer sections are cut between paragraphs: a search result has to fit in what the model reads. */
+const LONG = 1500;
+function pieces(text: string): string[] {
+  if (text.length <= LONG) return [text];
+  const out: string[] = [];
+  let now = "";
+  for (const part of text.split(/\n\s*\n/).flatMap((p) => (p.length <= LONG ? [p] : p.match(/[\s\S]{1,1500}(?:\s|$)|[\s\S]{1,1500}/g)!))) {
+    if (now && now.length + part.length > LONG) { out.push(now.trim()); now = ""; }
+    now += `${part}\n\n`;
+  }
+  return [...out, now.trim()].filter(Boolean);
+}
+
+/** One section per "## heading". Text before the first heading is an "Overview". */
+export function sectionsOf(body: string): DocSection[] {
   const sections: DocSection[] = [];
   let current: DocSection = { section: "Overview", content: "" };
-  for (const line of match[2].split("\n")) {
+  const finish = () => { for (const content of current.content.trim() ? pieces(current.content.trim()) : []) sections.push({ section: current.section, content }); };
+  for (const line of body.replace(/\r\n/g, "\n").split("\n")) {
     const heading = line.match(/^##\s+(.*)$/);
     if (heading) {
-      if (current.content.trim()) sections.push({ ...current, content: current.content.trim() });
+      finish();
       current = { section: heading[1].trim(), content: "" };
     } else {
       current.content += line + "\n";
     }
   }
-  if (current.content.trim()) sections.push({ ...current, content: current.content.trim() });
-  return { slug, title: meta.title, roles, sections };
+  finish();
+  return sections;
 }
 
 /** The text that gets embedded: the title and heading give each section its context. */

@@ -1,16 +1,6 @@
 import { dbFor } from "@/lib/db";
 import type { CurrentUser } from "@/lib/auth/load-user";
 
-/** Who approves this person's requests: their manager, or an IT admin of their own company if they have none. */
-export async function findApprover(user: CurrentUser) {
-  if (user.manager) return user.manager;
-  return dbFor(user.org.id).employee.findFirst({
-    where: { role: "IT_ADMIN", active: true, id: { not: user.id } },
-    select: { id: true, name: true },
-    orderBy: { createdAt: "asc" },
-  });
-}
-
 /** Text someone else typed, before the model reads it: one line, no hidden characters, not too long. */
 export function quote(text: string, max = 300) {
   const clean = text.replace(/\p{Cf}/gu, "").replace(/[\p{Cc}\s]+/gu, " ").trim();

@@ -2,36 +2,19 @@
 // Only company admins may change it. Every change, and every refused try, goes in the audit log.
 
 import type { CurrentUser } from "@/lib/auth/load-user";
-import { dbFor, isUniqueClash, type OrgTx } from "@/lib/db";
+import { change as recorded, refuse, type Result } from "@/lib/change";
+import type { OrgTx } from "@/lib/db";
 import { hashHrKey, newHrKey } from "@/lib/auth/hr-key";
-import type { Risk } from "@/lib/domain";
+import type { Risk, Role } from "@/lib/domain";
+import { APPROVER_ROLES } from "@/lib/permissions";
 
-export type Result = { ok: boolean; message: string };
-class Refused extends Error {}
-const refuse = (message: string): never => { throw new Refused(message); };
+export type { Result };
 
-/** Runs one change: all of it or none of it. */
-async function change(actor: CurrentUser, action: string, input: object, run: (tx: OrgTx) => Promise<string>): Promise<Result> {
-  const db = dbFor(actor.org.id);
-  const log = (outcome: string, detail: string) => ({ data: { actorId: actor.id, action, input: JSON.stringify(input), outcome, detail } });
-  try {
-    if (!actor.orgAdmin) refuse("Only company admins can change these settings.");
-    const message = await db.$transaction(async (tx) => {
-      const done = await run(tx);
-      await tx.auditLog.create(log("SUCCESS", done));
-      return done;
-    });
-    return { ok: true, message };
-  } catch (err) {
-    const message = err instanceof Refused ? err.message : isUniqueClash(err) ? "That name is already used." : null;
-    if (!message) throw err;
-    await db.auditLog.create(log("DENIED_BY_POLICY", message));
-    return { ok: false, message };
-  }
-}
+const change = (actor: CurrentUser, action: string, input: object, run: (tx: OrgTx) => Promise<string>) =>
+  recorded(actor, action, input, { notAllowed: actor.orgAdmin ? null : "Only company admins can change these settings." }, run);
 
 /** "New Delhi" → "NEW_DELHI". Names without Latin letters get a random id. */
-async function newId(name: string, sep: "_" | "-", taken: (id: string) => Promise<unknown>) {
+export async function newId(name: string, sep: "_" | "-", taken: (id: string) => Promise<unknown>) {
   const base = name.normalize("NFKD").toUpperCase().replace(/[^A-Z0-9]+/g, sep).replace(/^[_-]+|[_-]+$/g, "").slice(0, 16) || crypto.randomUUID().slice(0, 8).toUpperCase();
   for (let i = 1; ; i++) {
     const id = i === 1 ? base : `${base}${sep}${i}`;
@@ -128,6 +111,21 @@ export const setOrgAdmin = (actor: CurrentUser, employeeId: string, on: boolean)
     await tx.employee.update({ where: { id: e.id }, data: { orgAdmin: on } });
     return on ? `${e.name} is now a company admin.` : `${e.name} is no longer a company admin.`;
   });
+
+/** Decides requests from people who have no manager. Null = nobody, so an IT admin does it. */
+export const setBackupApprover = (actor: CurrentUser, employeeId: string | null) =>
+  change(actor, "settings_backup_approver", { employeeId }, async (tx) => {
+    const e = employeeId ? await tx.employee.findUnique({ where: { id: employeeId } }) : null;
+    if (employeeId && !e?.active) return refuse("That person isn't an active employee.");
+    if (e && !APPROVER_ROLES.includes(e.role as Role)) return refuse(`${e.name} can't approve requests yet. Change their role to Manager on the People page first.`);
+    await saveSetup(tx, { backupApproverId: e?.id ?? null });
+    return e ? `${e.name} now decides requests from people without a manager.` : "There's no backup approver any more. IT admins decide those requests.";
+  });
+
+/** The company's one setup row, made the first time something is saved in it. */
+export async function saveSetup(tx: OrgTx, data: { backupApproverId?: string | null; skipped?: string }) {
+  if (!(await tx.companySetup.updateMany({ data })).count) await tx.companySetup.create({ data });
+}
 
 // ---------------------------------------------------------------- The HR system's key
 

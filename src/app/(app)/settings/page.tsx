@@ -3,7 +3,7 @@ import { requirePage } from "@/lib/auth/current-user";
 import { dbFor } from "@/lib/db";
 import type { Risk } from "@/lib/domain";
 import { Loading, NoAccess, PageShell } from "../page-shell";
-import { Admins, Apps, HrKey, NameList } from "./forms";
+import { Admins, Apps, BackupApprover, HrKey, NameList } from "./forms";
 
 export default function SettingsPage() {
   return (
@@ -22,8 +22,11 @@ async function Content() {
   if (!allowed) return <NoAccess page="Settings" role={user.role} />;
 
   const db = dbFor(user.org.id);
-  const [people, offices, departments, apps, hrKey, lastEvent] = await Promise.all([
-    db.employee.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true, title: true, orgAdmin: true, location: true, departmentId: true } }),
+  const [inDepartment, inOffice, admins, setup, offices, departments, apps, hrKey, lastEvent] = await Promise.all([
+    db.employee.groupBy({ by: ["departmentId"], where: { active: true }, _count: true }),
+    db.employee.groupBy({ by: ["location"], where: { active: true }, _count: true }),
+    db.employee.findMany({ where: { active: true, orgAdmin: true }, orderBy: { name: "asc" }, select: { id: true, name: true, title: true } }),
+    db.companySetup.findFirst({ include: { backupApprover: { select: { id: true, name: true, title: true } } } }),
     db.office.findMany({ orderBy: { name: "asc" } }),
     db.department.findMany({ orderBy: { name: "asc" } }),
     db.app.findMany({ include: { departments: true }, orderBy: { name: "asc" } }),
@@ -31,7 +34,7 @@ async function Content() {
     db.hrEvent.findFirst({ orderBy: { createdAt: "desc" } }),
   ]);
   const day = (d: Date) => d.toISOString().slice(0, 10);
-  const depts = departments.map((d) => ({ id: d.id, name: d.name, note: count(people.filter((p) => p.departmentId === d.id).length) }));
+  const depts = departments.map((d) => ({ id: d.id, name: d.name, note: count(inDepartment.find((g) => g.departmentId === d.id)?._count ?? 0) }));
 
   return (
     <>
@@ -46,14 +49,16 @@ async function Content() {
         <NameList kind="department" items={depts} />
       </Section>
       <Section title="Offices" lead="Where people work.">
-        <NameList kind="office" items={offices.map((o) => ({ id: o.id, name: o.name, note: count(people.filter((p) => p.location === o.id).length) }))} />
+        <NameList kind="office" items={offices.map((o) => ({ id: o.id, name: o.name, note: count(inOffice.find((g) => g.location === o.id)?._count ?? 0) }))} />
       </Section>
       <Section title="Company admins" lead="They can change this page and invite people. It's separate from being an IT admin.">
         <Admins
           me={user.id}
-          admins={people.filter((p) => p.orgAdmin).map((p) => ({ id: p.id, name: p.name, note: p.title }))}
-          others={people.filter((p) => !p.orgAdmin).map((p) => ({ value: p.id, label: p.name, meta: p.title }))}
+          admins={admins.map((p) => ({ id: p.id, name: p.name, note: p.title }))}
         />
+      </Section>
+      <Section title="Backup approver" lead="Decides requests from people who have no manager, such as you. Never their own. Without one, an IT admin decides.">
+        <BackupApprover current={setup?.backupApprover ? { id: setup.backupApprover.id, name: setup.backupApprover.name, note: setup.backupApprover.title } : null} />
       </Section>
       <Section title="HR system" lead="Your HR system can tell this app when someone joins, changes job or leaves. It can't make anyone an IT admin.">
         <HrKey made={hrKey && `Made by ${hrKey.createdBy.name} on ${day(hrKey.createdAt)}. ${lastEvent ? `Last event: ${day(lastEvent.createdAt)}.` : "No events yet."}`} />

@@ -11,7 +11,7 @@ vi.mock("@/lib/llm", async (orig) => ({
 
 import { POST } from "@/app/api/hr-webhook/route";
 import { runTool } from "@/lib/agent/run-tool";
-import { findApprover } from "@/lib/agent/tools/helpers";
+import { findApprover } from "@/lib/cover";
 import { systemPrompt } from "@/lib/agent/prompt";
 import { decide, decidedBy, pendingFor } from "@/lib/approvals";
 import { isDemoUser } from "@/lib/auth/demo-users";
@@ -20,7 +20,7 @@ import { getConversation, listConversations, modelHistory, saveUserMessage } fro
 import { allCompaniesDb, dbFor, type OrgDb } from "@/lib/db";
 import { searchDocs, toBytes } from "@/lib/docs/search";
 import { applyJoin, applyLeave, applyMove, hrSync, planLeave, planMove } from "@/lib/jml";
-import { checkChatLimit } from "@/lib/rate-limit";
+import { checkChatLimit, totalLimit } from "@/lib/rate-limit";
 import { makeHrKey } from "@/lib/settings";
 import { decideTicket, openTicket, ticketsDecidedBy, ticketsFinished, ticketsToApprove, ticketsToDo, workTicket } from "@/lib/tickets";
 
@@ -321,7 +321,8 @@ describe("signing in, HR events and limits", () => {
     process.env.RATE_LIMIT_TOTAL_PER_HOUR = "1";
     const chat = await acme.conversation.create({ data: { employeeId: rahul.id } });
     try {
-      await saveUserMessage(rahul, chat.id, "hi");
+      // Connected accounts raise the limit, and other test files may have left some.
+      for (let n = totalLimit(await acme.account.count()); n > 0; n--) await saveUserMessage(rahul, chat.id, "hi");
       expect((await checkChatLimit(priya)).ok).toBe(false);
       expect((await checkChatLimit(globexPriya)).ok).toBe(true);
     } finally {

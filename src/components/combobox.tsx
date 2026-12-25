@@ -31,6 +31,11 @@ interface ComboboxBaseProps<V extends string> {
   /** Leading icon inside the well. */
   lead?: ReactNode;
   onOpenChange?: (open: boolean) => void;
+  /**
+   * For long lists that live on the server: called with what was typed, and `options` is then shown as
+   * given instead of being filtered here. Keep the picked option in `options`, or its label can't be shown.
+   */
+  onSearch?: (text: string) => void;
   name?: string;
   disabled?: boolean;
   /** Shows the value at full ink but can't be changed. */
@@ -46,6 +51,15 @@ const wellButton = cn(
 
 /** "Clear Framework" when the label is text, so the button says what it clears. */
 const named = (verb: string, label: ReactNode) => (typeof label === "string" ? `${verb} ${label}` : verb);
+
+/** Typing goes to the server; opening, picking and clearing don't. */
+const searchProps = (onSearch?: (text: string) => void) =>
+  onSearch && {
+    filter: null,
+    onInputValueChange: (text: string, d: { reason: string }) => {
+      if (d.reason === "input-change" || d.reason === "input-clear") onSearch(text);
+    },
+  };
 
 function useItems<V extends string>(options: SelectOption<V>[]) {
   return useMemo(
@@ -118,6 +132,7 @@ export function Combobox<V extends string = string>({
   value,
   onValueChange,
   onOpenChange,
+  onSearch,
   name,
   disabled,
   readOnly,
@@ -133,6 +148,7 @@ export function Combobox<V extends string = string>({
     >
       <BaseField.Label className={fieldLabelClass}>{label}</BaseField.Label>
       <BaseCombobox.Root
+        {...searchProps(onSearch)}
         items={items}
         value={value}
         onValueChange={(v) => {
@@ -174,6 +190,7 @@ export function MultiCombobox<V extends string = string>({
   value,
   onValueChange,
   onOpenChange,
+  onSearch,
   name,
   disabled,
   readOnly,
@@ -190,6 +207,7 @@ export function MultiCombobox<V extends string = string>({
     >
       <BaseField.Label className={fieldLabelClass}>{label}</BaseField.Label>
       <BaseCombobox.Root
+        {...searchProps(onSearch)}
         items={items}
         multiple
         value={value}

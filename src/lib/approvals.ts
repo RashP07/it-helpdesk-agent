@@ -10,10 +10,11 @@
 // Every decision is re-checked here, whatever the page showed: right person, right step,
 // not your own request, requester still active and still eligible. One audit row per attempt.
 
-import { dbFor, type OrgTx } from "@/lib/db";
+import { dbFor, type OrgTx, everyRow } from "@/lib/db";
 import type { CurrentUser } from "@/lib/auth/load-user";
 import type { AuditOutcome, Risk } from "@/lib/domain";
 import { notify } from "@/lib/notify";
+import { decidesFor, mayDecideFor, waitingFor, withStandIn } from "@/lib/cover";
 import { decideAccess } from "@/lib/permissions";
 import { openInstallTicket } from "@/lib/tickets";
 
@@ -34,28 +35,29 @@ export function stepOf(a: ApprovalState): Step | null {
 }
 
 /** Plain words for a request's state, shown to the requester and given to the agent. */
-export function statusText(a: ApprovalState & { approver: { name: string }; decisionNote: string | null }) {
+export function statusText(a: ApprovalState & { approver: Parameters<typeof waitingFor>[0]; decisionNote: string | null }) {
   const step = stepOf(a);
-  if (step === "MANAGER") return `Waiting for ${a.approver.name}`;
+  if (step === "MANAGER") return `Waiting for ${waitingFor(a.approver)}`;
   if (step === "IT_REVIEW") return "Waiting for IT review";
   if (a.status === "APPROVED") return "Approved";
   if (a.status === "DENIED") return a.decisionNote ? `Denied: ${a.decisionNote}` : "Denied";
   return a.status.toLowerCase();
 }
 
-const withPeople = { requester: true, app: true, approver: true, managerApprovedBy: true, decidedBy: true } as const;
+const withPeople = { requester: true, app: true, approver: withStandIn, managerApprovedBy: true, decidedBy: true } as const;
 
-/** Requests waiting for this person: their reports' requests, and (IT admins) high-risk requests at the IT step. */
+/** Requests waiting for this person: their reports' requests, those of a manager they stand in for, and (IT admins) high-risk requests at the IT step. */
 export async function pendingFor(user: CurrentUser) {
   const db = dbFor(user.org.id);
-  const managerStep = db.approval.findMany({
-    where: { approverId: user.id, status: "PENDING", managerApprovedAt: null },
+  const managerStep = everyRow((p) => db.approval.findMany({
+    where: { ...decidesFor(user), requesterId: { not: user.id }, status: "PENDING", managerApprovedAt: null },
     include: withPeople,
-    orderBy: { createdAt: "asc" },
-  });
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    ...p,
+  }));
   const itStep =
     user.role === "IT_ADMIN"
-      ? db.approval.findMany({
+      ? everyRow((p) => db.approval.findMany({
           where: {
             status: "PENDING",
             needsItReview: true,
@@ -64,8 +66,9 @@ export async function pendingFor(user: CurrentUser) {
             managerApprovedById: { not: user.id },
           },
           include: withPeople,
-          orderBy: { managerApprovedAt: "asc" },
-        })
+          orderBy: [{ managerApprovedAt: "asc" }, { id: "asc" }],
+          ...p,
+        }))
       : Promise.resolve([]);
   const [a, b] = await Promise.all([managerStep, itStep]);
   return [...a, ...b];
@@ -129,7 +132,7 @@ async function check(
   if (!step) return refuse(`This request was already ${a.status.toLowerCase()}.`);
   if (a.requesterId === actor.id) return refuse("You can't decide your own request.");
 
-  if (step === "MANAGER" && a.approverId !== actor.id) return refuse("This request is waiting for someone else.");
+  if (step === "MANAGER" && !(await mayDecideFor(db, actor, a.approverId))) return refuse("This request is waiting for someone else.");
   if (step === "IT_REVIEW") {
     if (actor.role !== "IT_ADMIN") return refuse("Only IT admins can do the IT review.");
     if (a.managerApprovedById === actor.id) return refuse("You approved the first step, so another IT admin must do the IT review.");

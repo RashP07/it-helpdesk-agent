@@ -15,6 +15,7 @@ export * from "./context-menu";
 export * from "./crumbs";
 export * from "./dialog";
 export * from "./drawer";
+export * from "./file-drop";
 export * from "./form";
 export * from "./hint";
 export * from "./input";

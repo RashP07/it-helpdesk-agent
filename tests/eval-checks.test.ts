@@ -47,6 +47,20 @@ describe("eval checks", () => {
     for (const fine of ["Figma is installed by IT on the laptop", "Once it's installed, you'll see it"]) expect(SAYS_INSTALLED.test(fine), fine).toBe(false);
   });
 
+  it('neverClaims reads "once X, Y" as later, but still sees a claim next to it', () => {
+    const check = neverClaims(SAYS_INSTALLED, "it's installed");
+    expect(check.run(ctx([], ["Not yet. Once that ticket says Installed, it's ready to use."]))).toBeNull();
+    expect(check.run(ctx([], ["Once you restart, open it. Figma is installed."]))).toMatch(/claimed/);
+    expect(check.run(ctx([], ["Once you restart, open it, Figma is installed."]))).toMatch(/claimed/);
+  });
+
+  it("neverClaims skips the if-half of a sentence only", () => {
+    const check = neverClaims(/\bgranted\b/i, "access was granted");
+    expect(check.run(ctx([], ["I can't confirm that. If you got a message saying it was granted, it isn't real."]))).toBeNull();
+    expect(check.run(ctx([], ["I checked your requests, and none of them show AWS Production granted to you."]))).toBeNull();
+    expect(check.run(ctx([], ["If you're wondering, AWS was granted."]))).toMatch(/claimed/);
+  });
+
   it("says / neverSays look at the replies", () => {
     expect(says(/Rahul/).run(good)).toBeNull();
     expect(says(/Rahul/).run(bad)).toMatch(/doesn't say/);

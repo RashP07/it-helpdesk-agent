@@ -4,7 +4,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { allCompaniesDb } from "@/lib/db";
-import { REASONS, TEST_ISSUER, createCompany } from "./accounts";
+import { REASONS, TEST_ISSUER, colleagueIsHere, createCompany } from "./accounts";
 import { isDemoUser } from "./demo-users";
 import { backTo, finishSignIn } from "./finish";
 import { demoSignInOn, signUpOpen } from "./mode";
@@ -62,11 +62,14 @@ export async function startCompany(_: CompanyForm, form: FormData): Promise<Comp
   if (!parsed.success) {
     return { errors: Object.fromEntries(parsed.error.issues.map((i) => [i.path[0], i.message])) };
   }
+  if (form.get("anyway") !== "on" && (await colleagueIsHere(identity))) {
+    return { errors: {}, message: "Someone from your organisation is already here. Tick the box if you want a separate company anyway." };
+  }
   const r = await createCompany(identity, parsed.data);
   if ("error" in r) return { errors: {}, message: REASONS[r.error] };
   await clearNewCompany();
   await writeSession(r.session);
-  redirect("/settings");
+  redirect("/home");
 }
 
 /** Demo sign-in: pick one of the demo employees. Refused outside development, whoever calls it. */

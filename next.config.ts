@@ -36,6 +36,8 @@ const nextConfig: NextConfig = {
   devIndicators: process.env.DEMO_VIDEO ? false : { position: "bottom-right" },
   cacheComponents: true,
   partialPrefetching: true,
+  // An uploaded list may be 2 MB (src/lib/upload/read.ts), plus the choices sent with it.
+  experimental: { serverActions: { bodySizeLimit: "3mb" } },
   turbopack: {
     rules: {
       "*.css": {

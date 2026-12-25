@@ -11,6 +11,9 @@ import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
 import { PrismaClient } from "@/generated/prisma/client";
 import type { TransactionClient } from "@/generated/prisma/internal/prismaNamespace";
 
+/** Types only, for the shape of a query with its linked rows. */
+export type { Prisma } from "@/generated/prisma/client";
+
 // Server-only. One Prisma client per process; in dev, reuse it across hot reloads.
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
 
@@ -29,6 +32,20 @@ export function isUniqueClash(err: unknown) {
   return typeof err === "object" && err !== null && (err as { code?: string }).code === "P2002";
 }
 
+/**
+ * Reads a list that can be long together with its linked rows. The database refuses more than about 500 at
+ * once, so this asks for them in pages. The query needs an `orderBy` that ends in something unique.
+ */
+export async function everyRow<T>(page: (part: { skip: number; take: number }) => Promise<T[]>): Promise<T[]> {
+  const rows: T[] = [];
+  const take = 400;
+  for (;;) {
+    const next = await page({ skip: rows.length, take });
+    rows.push(...next);
+    if (next.length < take) return rows;
+  }
+}
+
 // ---------------------------------------------------------------- One company's database
 
 declare const oneCompany: unique symbol;
@@ -36,7 +53,7 @@ type RawSql = "$queryRaw" | "$queryRawUnsafe" | "$executeRaw" | "$executeRawUnsa
 
 /** One company's data, inside or outside a transaction. The mark means allCompaniesDb can't be passed by mistake. */
 export type OrgTx = Omit<TransactionClient, RawSql | "$transaction"> & { readonly [oneCompany]: true };
-export type OrgDb = OrgTx & { $transaction<R>(run: (tx: OrgTx) => Promise<R>): Promise<R> };
+export type OrgDb = OrgTx & { $transaction<R>(run: (tx: OrgTx) => Promise<R>, options?: { timeout?: number; maxWait?: number }): Promise<R> };
 
 const clients = new Map<string, OrgDb>();
 

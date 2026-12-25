@@ -11,6 +11,10 @@ const day = (s: string) => new Date(`${s}T09:00:00Z`);
 /** Empties one company, in dependency order. Its help articles stay, and so does the company itself. */
 export async function wipe(orgId: string) {
   const db = dbFor(orgId);
+  await db.fixItem.deleteMany();
+  await db.savedMatch.deleteMany();
+  await db.companySetup.deleteMany();
+  await db.article.updateMany({ data: { updatedById: null } });
   await db.notification.deleteMany();
   await db.roleHistory.deleteMany();
   await db.message.deleteMany();
@@ -26,7 +30,7 @@ export async function wipe(orgId: string) {
   await db.invite.deleteMany();
   await db.hrEvent.deleteMany();
   await db.hrKey.deleteMany();
-  await db.employee.updateMany({ data: { managerId: null } });
+  await db.employee.updateMany({ data: { managerId: null, standInId: null } });
   await db.employee.deleteMany();
   await db.department.deleteMany();
   await db.office.deleteMany();
@@ -82,6 +86,13 @@ export async function seedGlobex() {
   await db.device.createMany({
     data: PEOPLE.map((p, i) => ({ serial: `GLX-LT-${2001 + i}`, model: "Framework Laptop 13", type: "LAPTOP", purchasedAt: day("2025-06-01"), warrantyEndsAt: day("2028-06-01"), ownerId: p.id })),
   });
+
+  // Company setup: a backup approver, one remembered name, one thing to fix, one article as written.
+  await db.companySetup.create({ data: { backupApproverId: "glx_002" } });
+  await db.savedMatch.create({ data: { kind: "DEPARTMENT", text: "globex engg", targetId: "ENG" } });
+  await db.fixItem.create({ data: { upload: "DEVICES", kind: "ROW", line: 7, about: "GLX-LT-2099", written: "GLX-LT-2099", problem: "This Globex row has no model.", createdAt: day("2026-12-05") } });
+  await db.article.deleteMany({ where: { slug: "globex-seeded" } });
+  await db.article.create({ data: { slug: "globex-seeded", title: "Globex visitor passes", body: "Ask the Globex front desk for a visitor pass.", roles: "all", updatedById: "glx_001" } });
 
   // The same numbers as Acme's first tickets.
   await db.ticket.createMany({

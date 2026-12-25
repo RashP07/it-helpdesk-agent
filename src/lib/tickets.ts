@@ -10,9 +10,10 @@
 // An install ticket is a ticket with installAppId set. One opens by itself when someone gets access to
 // an app that runs on the laptop. Only an IT admin can close it, and that's what "Installed" means.
 
-import { dbFor, isUniqueClash, type OrgTx } from "@/lib/db";
+import { dbFor, isUniqueClash, type OrgTx, everyRow } from "@/lib/db";
 import type { CurrentUser } from "@/lib/auth/load-user";
 import type { AuditOutcome } from "@/lib/domain";
+import { decidesFor, mayDecideFor, waitingFor, withStandIn } from "@/lib/cover";
 import { notify } from "@/lib/notify";
 import { canOpenPage } from "@/lib/permissions";
 
@@ -75,7 +76,7 @@ export function openInstall(c: OrgTx, employeeId: string, appId: string) {
 
 // ---------------------------------------------------------------- Status in plain words
 
-type TicketState = { status: string; closedAs: string | null; installAppId: string | null; approver?: { name: string } | null };
+type TicketState = { status: string; closedAs: string | null; installAppId: string | null; approver?: Parameters<typeof waitingFor>[0] | null };
 export type TicketTone = "ok" | "info" | "warning" | "neutral" | "danger";
 const CLOSED_AS: Record<string, { text: string; tone: TicketTone }> = {
   DENIED_BY_MANAGER: { text: "Denied by manager", tone: "danger" },
@@ -87,7 +88,7 @@ const CLOSED_AS: Record<string, { text: string; tone: TicketTone }> = {
 /** Shown to the requester and given to the agent, so both say the same thing. */
 export function ticketStatus(t: TicketState): { text: string; tone: TicketTone } {
   if (t.closedAs) return CLOSED_AS[t.closedAs] ?? CLOSED_AS.NOT_DONE;
-  if (t.status === "AWAITING_APPROVAL") return { text: `Waiting for ${t.approver?.name ?? "approval"}`, tone: "warning" };
+  if (t.status === "AWAITING_APPROVAL") return { text: `Waiting for ${t.approver ? waitingFor(t.approver) : "approval"}`, tone: "warning" };
   if (t.status === "IN_PROGRESS") return { text: t.installAppId ? "IT is installing it" : "In progress", tone: "warning" };
   if (t.status === "OPEN") return { text: t.installAppId ? "Waiting for IT to install" : "Open", tone: "info" };
   if (t.installAppId) return { text: "Installed", tone: "ok" };
@@ -98,7 +99,7 @@ export function ticketStatus(t: TicketState): { text: string; tone: TicketTone }
 
 /** Ticket requests waiting for this person's yes or no. */
 export function ticketsToApprove(user: CurrentUser) {
-  return dbFor(user.org.id).ticket.findMany({ where: { approverId: user.id, status: "AWAITING_APPROVAL" }, include: withPeople, orderBy: { number: "asc" } });
+  return everyRow((p) => dbFor(user.org.id).ticket.findMany({ where: { ...decidesFor(user), requesterId: { not: user.id }, status: "AWAITING_APPROVAL" }, include: withPeople, orderBy: { number: "asc" }, ...p }));
 }
 
 /** Ticket requests this person has decided, newest first. */
@@ -132,17 +133,18 @@ async function decideStep(db: OrgTx, actor: CurrentUser, ticketId: string, decis
   const t = await db.ticket.findUnique({ where: { id: ticketId }, include: { requester: true } });
   if (!t) return refuse("That ticket doesn't exist.");
   if (t.requesterId === actor.id) return refuse("You can't decide your own request.");
-  if (!t.approverId || t.approverId !== actor.id) return refuse("This ticket is waiting for someone else.");
+  if (!(await mayDecideFor(db, actor, t.approverId))) return refuse("This ticket is waiting for someone else.");
   if (t.status !== "AWAITING_APPROVAL") return refuse(`Ticket #${t.number} was already decided.`);
   if (decision === "DENY") {
     const bad = badReason(note);
     if (bad) return refuse(bad);
   }
   const { count } = await db.ticket.updateMany({
-    where: { id: t.id, status: "AWAITING_APPROVAL", approverId: actor.id },
+    where: { id: t.id, status: "AWAITING_APPROVAL", approverId: t.approverId },
+    // Whoever decided it is kept as the approver, so it shows in their own list.
     data: decision === "APPROVE"
-      ? { status: "OPEN", approvedAt: new Date() }
-      : { status: "CLOSED", resolvedAt: new Date(), closedAs: "DENIED_BY_MANAGER", closeNote: note },
+      ? { status: "OPEN", approverId: actor.id, approvedAt: new Date() }
+      : { status: "CLOSED", approverId: actor.id, resolvedAt: new Date(), closedAs: "DENIED_BY_MANAGER", closeNote: note },
   });
   if (count !== 1) return refuse(`Ticket #${t.number} changed a moment ago. Refresh to see it.`);
   const what = `ticket #${t.number} (${t.title})`;
@@ -163,14 +165,14 @@ function badReason(note: string | undefined) {
 const withPeople = {
   requester: { include: { department: true } },
   assignee: true,
-  approver: true,
+  approver: withStandIn,
   installApp: true,
 } as const;
 const URGENCY: Record<string, number> = { URGENT: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
 
 /** Everything the company still has to do: most urgent first, then oldest first. */
 export async function ticketsToDo(user: CurrentUser) {
-  const rows = await dbFor(user.org.id).ticket.findMany({ where: { status: { in: STILL_OPEN } }, include: withPeople, orderBy: { number: "asc" } });
+  const rows = await everyRow((p) => dbFor(user.org.id).ticket.findMany({ where: { status: { in: STILL_OPEN } }, include: withPeople, orderBy: { number: "asc" }, ...p }));
   return rows.sort((a, b) => (URGENCY[a.priority] ?? 9) - (URGENCY[b.priority] ?? 9));
 }
 

@@ -46,6 +46,22 @@ model Organization {
   invites        Invite[]
   hrKey          HrKey?
   hrEvents       HrEvent[]
+  setup          CompanySetup?
+  savedMatches   SavedMatch[]
+  fixItems       FixItem[]
+  articles       Article[]
+}
+
+/// Choices about the company itself, made after it was created. One row per company, made when first needed.
+model CompanySetup {
+  orgId            String       @unique @default("")
+  org              Organization @relation(fields: [orgId], references: [id])
+  id               String       @id @default(cuid())
+  // Decides requests from people who have no manager (and never their own).
+  backupApproverId String?
+  // Checklist steps the company chose to skip: a comma list of step ids (see src/lib/setup.ts).
+  skipped          String       @default("")
+  backupApprover   Employee?    @relation(fields: [orgId, backupApproverId], references: [orgId, id], onDelete: Restrict)
 }
 
 /// Where people work. Employee.location holds the id. Each company sets its own on the Settings page.
@@ -72,26 +88,34 @@ model Department {
 }
 
 model Employee {
-  orgId        String       @default("")
-  org          Organization @relation(fields: [orgId], references: [id])
-  id           String       @id @default(cuid())
-  email        String
-  name         String
+  orgId          String       @default("")
+  org            Organization @relation(fields: [orgId], references: [id])
+  id             String       @id @default(cuid())
+  email          String
+  name           String
   // Label shown to people, e.g. "Senior Developer". Changes freely.
-  title        String
+  title          String
   // What the code uses for permissions: EMPLOYEE | MANAGER | IT_ADMIN (see domain.ts).
-  role         String       @default("EMPLOYEE")
+  role           String       @default("EMPLOYEE")
   // Company admin: invites, offices, departments, app rules, and who else is one. Separate from `role`,
   // so the person who runs the company's account doesn't have to work in IT.
-  orgAdmin     Boolean      @default(false)
-  location     String // an Office id, e.g. "LONDON"
-  active       Boolean      @default(true)
-  departmentId String
-  department   Department   @relation(fields: [orgId, departmentId], references: [orgId, id])
-  managerId    String?
-  manager      Employee?    @relation("Reports", fields: [orgId, managerId], references: [orgId, id], onDelete: Restrict)
-  reports      Employee[]   @relation("Reports")
-  createdAt    DateTime     @default(now())
+  orgAdmin       Boolean      @default(false)
+  location       String // an Office id, e.g. "LONDON"
+  active         Boolean      @default(true)
+  departmentId   String
+  department     Department   @relation(fields: [orgId, departmentId], references: [orgId, id])
+  managerId      String?
+  manager        Employee?    @relation("Reports", fields: [orgId, managerId], references: [orgId, id], onDelete: Restrict)
+  reports        Employee[]   @relation("Reports")
+  createdAt      DateTime     @default(now())
+  // The company's own number for this person. Uploads match on it first, then on email, never on the name.
+  employeeNumber String?
+  // While they're away, someone else may decide in their place. Both days included.
+  standInId      String?
+  standInFrom    DateTime?
+  standInUntil   DateTime?
+  standIn        Employee?    @relation("StandIn", fields: [orgId, standInId], references: [orgId, id], onDelete: Restrict)
+  standsInFor    Employee[]   @relation("StandIn")
 
   grants             Grant[]
   hrKeysMade         HrKey[]
@@ -111,11 +135,16 @@ model Employee {
   account            Account?
   invite             Invite?        @relation("InviteFor")
   invitesSent        Invite[]       @relation("InviteFrom")
+  backupFor          CompanySetup[]
+  fixItems           FixItem[]
+  articlesSaved      Article[]
 
   @@unique([orgId, id])
   @@unique([orgId, email])
+  @@unique([orgId, employeeNumber])
   @@index([orgId, departmentId])
   @@index([orgId, managerId])
+  @@index([orgId, active, name])
 }
 
 // ---------------------------------------------------------------- Sign-in
@@ -225,7 +254,7 @@ model Grant {
   employeeId String
   appId      String
   grantedAt  DateTime     @default(now())
-  // AUTO_APPROVED | APPROVAL:<approvalId> | SEED
+  // AUTO_APPROVED | APPROVAL:<approvalId> | BIRTHRIGHT | SEED | RECORDED (an admin says they already had it)
   source     String
   employee   Employee     @relation(fields: [orgId, employeeId], references: [orgId, id])
   app        App          @relation(fields: [orgId, appId], references: [orgId, id])
@@ -273,12 +302,16 @@ model Device {
   id             String       @id @default(cuid())
   serial         String
   model          String
-  type           String // LAPTOP | MONITOR | PHONE
-  purchasedAt    DateTime
-  warrantyEndsAt DateTime
-  ownerId        String
-  owner          Employee     @relation(fields: [orgId, ownerId], references: [orgId, id])
+  type           String // LAPTOP | MONITOR | PHONE | TABLET | OTHER
+  // Empty = not known.
+  purchasedAt    DateTime?
+  warrantyEndsAt DateTime?
+  // Empty = a spare, or nobody knows who has it (then there's a FixItem too).
+  ownerId        String?
+  owner          Employee?    @relation(fields: [orgId, ownerId], references: [orgId, id], onDelete: Restrict)
+  fixItems       FixItem[]
 
+  @@unique([orgId, id])
   @@unique([orgId, serial])
   @@index([orgId, ownerId])
 }
@@ -396,7 +429,7 @@ model RoleHistory {
   org             Organization @relation(fields: [orgId], references: [id])
   id              String       @id @default(cuid())
   employeeId      String
-  event           String // JOINED | MOVED | LEFT
+  event           String // JOINED | REJOINED | ADDED (was already here, from a file) | MOVED | LEFT
   oldTitle        String?
   newTitle        String?
   oldRole         String?
@@ -408,7 +441,7 @@ model RoleHistory {
   oldLocation     String?
   newLocation     String?
   effectiveAt     DateTime     @default(now())
-  // PEOPLE_PAGE (an IT admin, in changedById) or HR_SYNC (the HR webhook)
+  // PEOPLE_PAGE or UPLOAD (an admin, in changedById), SIGN_UP, or HR_SYNC (the HR webhook)
   source          String
   changedById     String?
   employee        Employee     @relation("RoleHistorySubject", fields: [orgId, employeeId], references: [orgId, id])
@@ -429,4 +462,57 @@ model Notification {
   employee   Employee     @relation(fields: [orgId, employeeId], references: [orgId, id])
 
   @@index([orgId, employeeId, createdAt])
+}
+
+// ---------------------------------------------------------------- Uploads
+
+/// An answer given once: "Engg" in a file means Engineering here. Used again at the next upload.
+model SavedMatch {
+  orgId    String       @default("")
+  org      Organization @relation(fields: [orgId], references: [id])
+  id       String       @id @default(cuid())
+  kind     String // DEPARTMENT | OFFICE | APP
+  text     String // as written in the file, lower case
+  targetId String
+
+  @@unique([orgId, kind, text])
+}
+
+/// Something an upload couldn't settle by itself. It waits here until someone fixes it.
+model FixItem {
+  orgId      String       @default("")
+  org        Organization @relation(fields: [orgId], references: [id])
+  id         String       @id @default(cuid())
+  upload     String // PEOPLE | DEVICES | ACCESS
+  kind       String // MANAGER (person has no usable manager) | OWNER (device's owner isn't known) | ROW (not brought in)
+  line       Int // the row in the file
+  about      String // who or what it's about
+  written    String // what the file said
+  problem    String
+  employeeId String?
+  deviceId   String?
+  createdAt  DateTime     @default(now())
+  employee   Employee?    @relation(fields: [orgId, employeeId], references: [orgId, id], onDelete: Cascade)
+  device     Device?      @relation(fields: [orgId, deviceId], references: [orgId, id], onDelete: Cascade)
+
+  @@index([orgId, upload, kind])
+}
+
+// ---------------------------------------------------------------- Help articles
+
+/// A help article as written. Saving it makes its DocChunk rows (same slug), which the agent searches.
+model Article {
+  orgId       String       @default("")
+  org         Organization @relation(fields: [orgId], references: [id])
+  id          String       @id @default(cuid())
+  slug        String
+  title       String
+  body        String
+  roles       String // "all", or a comma list of roles allowed to read it
+  updatedById String? // empty = loaded by the script
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  updatedBy   Employee?    @relation(fields: [orgId, updatedById], references: [orgId, id], onDelete: Restrict)
+
+  @@unique([orgId, slug])
 }

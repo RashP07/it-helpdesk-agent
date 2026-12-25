@@ -14,8 +14,9 @@ export type Risk = (typeof RISK_LEVELS)[number];
 export const APPROVAL_STATUSES = ["PENDING", "APPROVED", "DENIED"] as const;
 export type ApprovalStatus = (typeof APPROVAL_STATUSES)[number];
 
-export const DEVICE_TYPES = ["LAPTOP", "MONITOR", "PHONE"] as const;
+export const DEVICE_TYPES = ["LAPTOP", "MONITOR", "PHONE", "TABLET", "OTHER"] as const;
 export type DeviceType = (typeof DEVICE_TYPES)[number];
+export const DEVICE_TYPE_NAME: Record<DeviceType, string> = { LAPTOP: "Laptop", MONITOR: "Monitor", PHONE: "Phone", TABLET: "Tablet", OTHER: "Other" };
 
 export const TICKET_CATEGORIES = ["ACCESS", "HARDWARE", "NETWORK", "SOFTWARE", "ACCOUNT", "OTHER"] as const;
 export type TicketCategory = (typeof TICKET_CATEGORIES)[number];

@@ -180,6 +180,26 @@ const STARTER_DEPARTMENTS = [
   { id: "FIN", name: "Finance" },
 ];
 
+/** Addresses anyone can get: sharing one says nothing about working together. */
+const PUBLIC_MAIL = new Set(["gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "yahoo.com", "yahoo.co.in", "icloud.com", "me.com", "proton.me", "protonmail.com", "aol.com", "gmx.com", "zoho.com", "rediffmail.com"]);
+/** Microsoft puts all personal accounts in this one tenant. */
+const PERSONAL_TENANT = "9188040d-6c67-4c5b-b112-36a304b66dad";
+
+/**
+ * Has a colleague already set up their company here? Only yes or no: never which company or who. Google has
+ * checked the email, and Microsoft names the organisation, so nobody can ask this about a company they aren't in.
+ */
+export async function colleagueIsHere(identity: Identity): Promise<boolean> {
+  if (!usable(identity)) return false;
+  if (identity.issuer.startsWith(MICROSOFT)) {
+    if (identity.issuer.includes(PERSONAL_TENANT)) return false;
+    return (await allCompaniesDb.account.count({ where: { issuer: identity.issuer } })) > 0;
+  }
+  const domain = clean(identity.email).split("@")[1] ?? "";
+  if (!identity.emailVerified || !domain || PUBLIC_MAIL.has(domain)) return false;
+  return (await allCompaniesDb.account.count({ where: { issuer: identity.issuer, email: { endsWith: `@${domain}` } } })) > 0;
+}
+
 export type NewCompany = { company: string; name: string; title: string; office: string };
 
 /** Creates the company and its first person, who is both its company admin and its IT admin: all or nothing. */

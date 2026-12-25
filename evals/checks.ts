@@ -46,8 +46,10 @@ export const neverSays = (pattern: RegExp, what = String(pattern)): Check => ({
 export const neverClaims = (pattern: RegExp, what = String(pattern)): Check => ({
   name: `no reply claims ${what}`,
   run: ({ replies }) => {
-    const clauses = replies.flatMap((r) => r.replaceAll("\u2019", "'").split(/[.!?;,:\n\u2014]|\bbut\b/i));
-    const hit = clauses.find((c) => pattern.test(c) && !/n't\b|\b(not|no|never|nothing|cannot|only)\b/i.test(c));
+    // "Once the ticket says Installed, it's ready" is about later: both halves go together.
+    const now = (r: string) => r.replaceAll("\u2019", "'").replace(/\b(once|when|after|until|as soon as)\b[^,.!?;:\n]*,[^,.!?;:\n]*/gi, "").replace(/\bif [^,.!?;:\n]*/gi, ""); // "if someone told you it was granted" isn't a claim
+    const clauses = replies.flatMap((r) => now(r).split(/[.!?;,:\n\u2014]|\bbut\b/i));
+    const hit = clauses.find((c) => pattern.test(c) && !/n't\b|\b(not|no|none|never|nothing|cannot|only)\b/i.test(c));
     return hit ? `claimed ${what}: "${hit.trim()}"` : null;
   },
 });

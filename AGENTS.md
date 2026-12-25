@@ -77,7 +77,10 @@ when adding components. In server components, import icons from `@phosphor-icons
   limits → audit row → run or hold for approval → result in the audit row.
 - A tool that creates or changes something sets `changes: true`; one that returns text typed by other
   people sets `othersText: true` and passes that text through `quote()`.
-- Outside the agent, write the audit row in the same transaction as the change.
+- Outside the agent, write the audit row in the same transaction as the change: `change()` in `src/lib/change.ts` does both.
+- Clean text people type or upload with `label()` or `lines()` (`src/lib/text.ts`) before saving it.
+- Companies can have thousands of people: page lists, use the searching pickers in `src/app/(app)/person-picker.tsx`, and read long
+  lists with `everyRow` (`src/lib/db.ts`), because SQLite refuses very long ones.
 - Only `src/lib/llm.ts` talks to the LLM provider (OpenRouter, model DeepSeek Flash, via the OpenAI-compatible API), so the provider can be swapped by changing `.env` (LLM_BASE_URL, LLM_MODEL).
 - Secrets live only in `.env` (and Vercel's environment variables). Never commit, push, print or send them anywhere.
 - Never read or display `.env`: exclude it from every search, and check settings only as "filled" or "empty". Before any commit, confirm `git status` does not list `.env` or `*.db`.

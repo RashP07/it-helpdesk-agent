@@ -5,7 +5,8 @@ import type { Risk } from "@/lib/domain";
 import { statusText } from "@/lib/approvals";
 import { openInstall, openInstallTicket, ticketStatus } from "@/lib/tickets";
 import { defineTool } from "../types";
-import { findApp, findApprover } from "./helpers";
+import { findApprover, hasItReviewer, waitingFor, withStandIn } from "@/lib/cover";
+import { findApp } from "./helpers";
 
 const RULE: Record<string, string> = {
   LOW: "granted straight away",
@@ -19,10 +20,11 @@ export const listApps = defineTool({
   input: z.object({}),
   async run(_input, { user }) {
     const db = dbFor(user.org.id);
-    const [apps, grants, installs] = await Promise.all([
+    const [apps, grants, installs, recorded] = await Promise.all([
       db.app.findMany({ include: { departments: true }, orderBy: { name: "asc" } }),
       db.grant.findMany({ where: { employeeId: user.id }, select: { appId: true } }),
       db.ticket.findMany({ where: { requesterId: user.id, installAppId: { not: null }, status: { in: ["OPEN", "IN_PROGRESS"] } } }),
+      db.grant.count(),
     ]);
     const has = new Set(grants.map((g) => g.appId));
     const rows = apps.map((a) => {
@@ -35,7 +37,7 @@ export const listApps = defineTool({
       const status = d.kind === "ALREADY_HAS" ? (install ? `has access, but not installed yet: ${ticketStatus(install).text} (ticket #${install.number})` : "has access") : d.kind === "NOT_ELIGIBLE" ? "not available to your department" : `can request: ${RULE[a.risk]}`;
       return { app: a.name, description: a.description, status, use: a.needsInstall ? "installed by IT on the laptop" : "opens in the browser, nothing to install" };
     });
-    return { outcome: "SUCCESS", message: `${rows.length} apps.`, data: rows };
+    return { outcome: "SUCCESS", message: !rows.length ? "The company hasn't listed any apps here yet. Offer a ticket to IT instead." : `${rows.length} apps.${recorded ? "" : " The company hasn't recorded who already has which app, so they may already have one that isn't marked."}`, data: rows };
   },
 });
 
@@ -61,7 +63,7 @@ export const requestAccess = defineTool({
 
     const [grant, pending] = await Promise.all([
       db.grant.findUnique({ where: { employeeId_appId: { employeeId: user.id, appId: app.id } } }),
-      db.approval.findFirst({ where: { requesterId: user.id, appId: app.id, status: "PENDING" }, include: { approver: true } }),
+      db.approval.findFirst({ where: { requesterId: user.id, appId: app.id, status: "PENDING" }, include: { approver: withStandIn } }),
     ]);
 
     const decision = decideAccess(
@@ -103,12 +105,15 @@ export const requestAccess = defineTool({
       case "NEEDS_MANAGER_AND_IT": {
         if (pending) return alreadyWaiting(app.name, pending);
         const approver = await findApprover(user);
-        if (!approver) return { outcome: "ERROR", message: "No approver found for you. Please open a ticket." };
+        if (!approver) return { outcome: "ERROR", message: "Nothing was requested: nobody in the company can approve this for them. They have no manager, and there's no backup approver or other IT admin. A company admin can choose a backup approver on the Settings page." };
         const needsIt = decision.kind === "NEEDS_MANAGER_AND_IT";
+        if (needsIt && !(await hasItReviewer(db, user.id, approver.id))) {
+          return { outcome: "ERROR", message: `Nothing was requested: ${app.name} is high risk, so after ${approver.name} a second person, an IT admin, must approve too, and the company has nobody who can. A company admin needs to make one more person an IT admin first.` };
+        }
         // Check again and create in one transaction, so two requests sent at the same moment
         // can't both create a waiting request for the same app.
         const created = await db.$transaction(async (tx) => {
-          const waiting = await tx.approval.findFirst({ where: { requesterId: user.id, appId: app.id, status: "PENDING" }, include: { approver: true } });
+          const waiting = await tx.approval.findFirst({ where: { requesterId: user.id, appId: app.id, status: "PENDING" }, include: { approver: withStandIn } });
           if (waiting) return { waiting };
           const approval = await tx.approval.create({
             data: { requesterId: user.id, approverId: approver.id, appId: app.id, reason, needsItReview: needsIt },
@@ -121,8 +126,8 @@ export const requestAccess = defineTool({
         return {
           outcome: "PENDING_APPROVAL",
           message: needsIt
-            ? `Request sent to ${approver.name}. ${app.name} is high risk, so after ${approver.name} approves, an IT admin must approve too. ${then}`
-            : `Request sent to ${approver.name} for approval. ${then}`,
+            ? `Request sent to ${approver.label}. ${app.name} is high risk, so after ${approver.name} approves, an IT admin must approve too. ${then}`
+            : `Request sent to ${approver.label} for approval. ${then}`,
           data: { approvalId: approval.id },
         };
       }
@@ -130,10 +135,10 @@ export const requestAccess = defineTool({
   },
 });
 
-function alreadyWaiting(appName: string, pending: { id: string; approver: { name: string } }) {
+function alreadyWaiting(appName: string, pending: { id: string; approver: Parameters<typeof waitingFor>[0] }) {
   return {
     outcome: "PENDING_APPROVAL" as const,
-    message: `You already have a request for ${appName} waiting for ${pending.approver.name}.`,
+    message: `You already have a request for ${appName} waiting for ${waitingFor(pending.approver)}.`,
     data: { approvalId: pending.id },
   };
 }
@@ -145,7 +150,7 @@ export const listMyRequests = defineTool({
   async run(_input, { user }) {
     const requests = await dbFor(user.org.id).approval.findMany({
       where: { requesterId: user.id },
-      include: { app: true, approver: true, managerApprovedBy: true, decidedBy: true, installTicket: true },
+      include: { app: true, approver: withStandIn, managerApprovedBy: true, decidedBy: true, installTicket: true },
       orderBy: { createdAt: "desc" },
       take: 20,
     });
@@ -158,7 +163,7 @@ export const listMyRequests = defineTool({
         managerStep: r.managerApprovedBy
           ? `approved by ${r.managerApprovedBy.name}`
           : r.status === "PENDING"
-            ? `waiting for ${r.approver.name}`
+            ? `waiting for ${waitingFor(r.approver)}`
             : null,
         itReviewNeeded: r.needsItReview,
         installation: r.installTicket

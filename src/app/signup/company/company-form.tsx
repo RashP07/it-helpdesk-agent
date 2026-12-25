@@ -1,10 +1,10 @@
 "use client";
 
 import { useActionState, useState } from "react";
-import { Button, Callout, Field, Input } from "@/components";
+import { Button, Callout, CheckboxChoice, Field, Input } from "@/components";
 import { startCompany, type CompanyForm as State } from "@/lib/auth/actions";
 
-export function CompanyForm({ email, name }: { email: string; name: string }) {
+export function CompanyForm({ email, name, colleague }: { email: string; name: string; colleague: boolean }) {
   const [state, action, pending] = useActionState<State, FormData>(startCompany, { errors: {} });
   // Kept here so a mistake in one field doesn't empty the others.
   const [v, setV] = useState({ company: "", name, title: "", office: "" });
@@ -20,6 +20,12 @@ export function CompanyForm({ email, name }: { email: string; name: string }) {
       {field("name", "Your full name", "Asha Rao", "name")}
       {field("title", "Your job title", "Head of IT", "organization-title")}
       {field("office", "Main office", "Mumbai")}
+      {colleague && (
+        <Callout tone="warning" title="Your organisation may already be here">
+          Someone with the same work account has set up a company. If that&apos;s yours, ask your IT team for an invite link instead: a second company starts empty and stays separate.
+        </Callout>
+      )}
+      {colleague && <CheckboxChoice name="anyway" label="Create a separate company anyway" />}
       <p className="m-0 text-small text-ink-2">You&apos;ll sign in as {email}, as company admin and IT admin.</p>
       <Button type="submit" variant="primary" disabled={pending}>Create company</Button>
     </form>
