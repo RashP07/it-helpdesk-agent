@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { ACME, db } from "./acme";
 import { loadUser, type CurrentUser } from "@/lib/auth/load-user";
@@ -6,18 +6,16 @@ import { decide } from "@/lib/approvals";
 import { applyLeave, applyMove } from "@/lib/jml";
 import { POST } from "@/app/api/hr-webhook/route";
 import type { Role } from "@/lib/domain";
+import { makeHrKey, removeHrKey } from "@/lib/settings";
 
 // Plan Stage 11: role history, notifications, the HR webhook, and the three cases the plan names.
 // Like jml.test.ts, every test builds its own people so the demo company stays as it is.
 
 let meera: CurrentUser;
-const SECRET = "test-secret-not-real-0123456789";
+let key: string;
 beforeAll(async () => {
   meera = (await loadUser({ orgId: ACME, email: "meera.iyer@acme.test" }))!;
-  process.env.HR_WEBHOOK_SECRET = SECRET;
-});
-afterAll(() => {
-  delete process.env.HR_WEBHOOK_SECRET;
+  key = (await makeHrKey(meera)).key!;
 });
 
 async function person(departmentId: string, role: Role, managerId: string | null, appIds: string[] = []) {
@@ -30,11 +28,11 @@ async function person(departmentId: string, role: Role, managerId: string | null
 }
 const user = async (id: string) => (await loadUser({ id }))!;
 const notes = async (id: string) => (await db.notification.findMany({ where: { employeeId: id } })).map((n) => n.text).join(" | ");
-const hr = (body: object, secret: string | null = SECRET) =>
+const hr = (body: object, secret: string | null = key) =>
   POST(new Request("http://test/api/hr-webhook", {
     method: "POST",
     headers: { "content-type": "application/json", ...(secret ? { authorization: `Bearer ${secret}` } : {}) },
-    body: JSON.stringify(body),
+    body: JSON.stringify({ eventId: randomUUID(), ...body }),
   }));
 
 describe("the plan's Stage 11 cases", () => {
@@ -102,10 +100,13 @@ describe("role history and notifications", () => {
 });
 
 describe("HR webhook", () => {
-  it("is off without a secret, and refuses a wrong one", async () => {
-    delete process.env.HR_WEBHOOK_SECRET;
-    expect((await hr({ event: "employee.left", email: "x@acme.test" })).status).toBe(503);
-    process.env.HR_WEBHOOK_SECRET = SECRET;
+  it("refuses a wrong key, an old key and no key", async () => {
+    const old = key;
+    expect((await hr({ event: "employee.left", email: "x@acme.test" })).status).toBe(404);
+    await removeHrKey(meera);
+    expect((await hr({ event: "employee.left", email: "x@acme.test" })).status).toBe(401);
+    key = (await makeHrKey(meera)).key!;
+    expect((await hr({ event: "employee.left", email: "x@acme.test" }, old)).status).toBe(401);
     expect((await hr({ event: "employee.left", email: "x@acme.test" }, "wrong")).status).toBe(401);
     expect((await hr({ event: "employee.left", email: "x@acme.test" }, null)).status).toBe(401);
   });

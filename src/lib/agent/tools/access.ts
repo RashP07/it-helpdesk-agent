@@ -41,6 +41,7 @@ export const listApps = defineTool({
 
 export const requestAccess = defineTool({
   name: "request_access",
+  changes: true,
   description:
     "Request access to an app for the signed-in employee. Code checks the company policy: low-risk apps are granted at once, others create an approval request. Ask the employee for a short business reason first.",
   input: z.object({
@@ -49,8 +50,14 @@ export const requestAccess = defineTool({
   }),
   async run({ app: appQuery, reason }, { user }) {
     const db = dbFor(user.org.id);
-    const app = await findApp(user, appQuery);
-    if (!app) return { outcome: "ERROR", message: `No app called "${appQuery}". Use list_apps to see the options.` };
+    const { app, similar } = await findApp(user, appQuery);
+    if (!app) {
+      const next = similar.length === 1
+        ? `The closest is ${similar[0]}. If that's clearly what they mean, ask for it again by that exact name. Otherwise check with them first.`
+        : similar.length ? `It could be ${similar.join(" or ")}. Ask them which one they mean.`
+        : "Use list_apps to see the options.";
+      return { outcome: "ERROR", message: `No app is called exactly "${appQuery.slice(0, 60)}", so nothing was requested. ${next}` };
+    }
 
     const [grant, pending] = await Promise.all([
       db.grant.findUnique({ where: { employeeId_appId: { employeeId: user.id, appId: app.id } } }),

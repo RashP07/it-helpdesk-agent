@@ -10,7 +10,7 @@
 // existing company goes through dbFor().
 
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { allCompaniesDb, dbFor, isUniqueClash } from "@/lib/db";
+import { allCompaniesDb, dbFor, isUniqueClash, type OrgTx } from "@/lib/db";
 import { loadUser, type CurrentUser } from "./load-user";
 import { demoSignInOn } from "./mode";
 
@@ -79,8 +79,8 @@ export async function userForSession(s: SessionData): Promise<CurrentUser | null
 
 type Result = { ok: boolean; message: string };
 
-async function audit(actor: CurrentUser, action: string, input: object, result: Result) {
-  await dbFor(actor.org.id).auditLog.create({
+async function audit(actor: CurrentUser, action: string, input: object, result: Result, c: OrgTx = dbFor(actor.org.id)) {
+  await c.auditLog.create({
     data: { actorId: actor.id, action, input: JSON.stringify(input), outcome: result.ok ? "SUCCESS" : "DENIED_BY_POLICY", detail: result.message },
   });
 }
@@ -99,12 +99,12 @@ export async function createInvite(actor: CurrentUser, employeeId: string): Prom
   if (e.orgAdmin && !actor.orgAdmin) return refuse(`${e.name} is a company admin. Only a company admin can invite them.`);
 
   const token = randomBytes(32).toString("base64url");
+  const message = `Invite link made for ${e.name}. It works once, for ${INVITE_DAYS} days.`;
   await db.$transaction(async (tx) => {
     await tx.invite.deleteMany({ where: { employeeId } });
     await tx.invite.create({ data: { employeeId, tokenHash: hash(token), createdById: actor.id, expiresAt: new Date(Date.now() + INVITE_DAYS * 86_400_000) } });
+    await audit(actor, "invite_create", { employeeId }, { ok: true, message }, tx);
   });
-  const message = `Invite link made for ${e.name}. It works once, for ${INVITE_DAYS} days.`;
-  await audit(actor, "invite_create", { employeeId }, { ok: true, message });
   return { ok: true, message, token };
 }
 
@@ -158,14 +158,14 @@ export async function resetSignIn(actor: CurrentUser, employeeId: string): Promi
     : !e ? "This person isn't in your company."
     : e.id === actor.id ? "You can't reset your own sign-in: you'd lock yourself out. Ask another company admin."
     : null;
-  if (!refusal) {
-    await db.$transaction(async (tx) => {
+  const result = refusal ? { ok: false, message: refusal } : { ok: true, message: `${e!.name} was signed out and needs a new invite link.` };
+  await db.$transaction(async (tx) => {
+    if (!refusal) {
       await tx.account.deleteMany({ where: { employeeId } });
       await tx.invite.deleteMany({ where: { employeeId } });
-    });
-  }
-  const result = refusal ? { ok: false, message: refusal } : { ok: true, message: `${e!.name} was signed out and needs a new invite link.` };
-  await audit(actor, "sign_in_reset", { employeeId }, result);
+    }
+    await audit(actor, "sign_in_reset", { employeeId }, result, tx);
+  });
   return result;
 }
 

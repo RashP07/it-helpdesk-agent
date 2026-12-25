@@ -1,14 +1,14 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { PlusIcon, TrashIcon } from "@phosphor-icons/react";
+import { KeyIcon, PlusIcon, TrashIcon } from "@phosphor-icons/react";
 import {
-  Badge, Button, Callout, Card, CheckboxChoice, Dialog, DialogClose, Field, IconButton, Input, Select, SwitchChoice,
+  Badge, Button, Callout, Card, CheckboxChoice, CopyButton, Dialog, DialogClose, Field, IconButton, Input, Select, SwitchChoice,
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow, toast,
 } from "@/components";
 import type { Risk } from "@/lib/domain";
 import type { AppInput, Result } from "@/lib/settings";
-import { addDepartment, addOffice, removeApp, removeDepartment, removeOffice, saveApp, setOrgAdmin } from "./actions";
+import { addDepartment, addOffice, makeHrKey, removeApp, removeDepartment, removeHrKey, removeOffice, saveApp, setOrgAdmin } from "./actions";
 
 function useRun() {
   const [pending, start] = useTransition();
@@ -22,6 +22,65 @@ function useRun() {
 }
 
 type Item = { id: string; name: string; note?: string };
+
+/** The HR system's key: shown once when it's made. `made` says who made the current one, or is null. */
+export function HrKey({ made }: { made: string | null }) {
+  const [key, setKey] = useState<string | null>(null);
+  const [asking, setAsking] = useState<"replace" | "remove" | null>(null);
+  const { pending, run } = useRun();
+  const make = () => run(async () => {
+    const r = await makeHrKey();
+    if (r.key) setKey(r.key);
+    return r;
+  }, () => setAsking(null));
+
+  if (key) {
+    return (
+      <Callout tone="success" title="Copy this key into your HR system">
+        <div className="flex flex-col gap-2">
+          <span>Treat it like a password: with it, someone can add, move and remove people. You won&apos;t see it again after you leave this page.</span>
+          <div className="flex items-end gap-2">
+            <Field label="HR key"><Input readOnly value={key} onFocus={(e) => e.currentTarget.select()} /></Field>
+            <CopyButton label="Copy HR key" text={() => key} />
+          </div>
+        </div>
+      </Callout>
+    );
+  }
+  if (!made) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="m-0 text-small text-ink-2">Not connected.</p>
+        <Button variant="secondary" icon={<KeyIcon />} disabled={pending} onClick={make}>Make an HR key</Button>
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <p className="m-0 text-small text-ink-2">{made}</p>
+      <div className="flex gap-2">
+        <Button variant="secondary" disabled={pending} onClick={() => setAsking("replace")}>Replace key</Button>
+        <Button variant="ghost" disabled={pending} onClick={() => setAsking("remove")}>Remove</Button>
+      </div>
+      <Dialog
+        open={asking !== null}
+        onOpenChange={(open) => { if (!open) setAsking(null); }}
+        title={asking === "remove" ? "Remove the HR key?" : "Replace the HR key?"}
+        description="The current key stops working at once. Changes from your HR system won't arrive until it has a new key."
+        footer={
+          <>
+            <DialogClose render={<Button variant="ghost">Cancel</Button>} />
+            {asking === "remove"
+              ? <Button variant="danger" disabled={pending} onClick={() => run(removeHrKey, () => setAsking(null))}>Remove key</Button>
+              : <Button disabled={pending} onClick={make}>Replace key</Button>}
+          </>
+        }
+      >
+        <p className="m-0 text-small text-ink-2">People already in the app stay as they are.</p>
+      </Dialog>
+    </div>
+  );
+}
 
 /** A short list of names you can add to and remove from. Used for offices and departments. */
 export function NameList({ kind, items }: { kind: "office" | "department"; items: Item[] }) {

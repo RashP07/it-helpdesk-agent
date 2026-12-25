@@ -10,7 +10,7 @@
 // Every decision is re-checked here, whatever the page showed: right person, right step,
 // not your own request, requester still active and still eligible. One audit row per attempt.
 
-import { dbFor } from "@/lib/db";
+import { dbFor, type OrgTx } from "@/lib/db";
 import type { CurrentUser } from "@/lib/auth/load-user";
 import type { AuditOutcome, Risk } from "@/lib/domain";
 import { notify } from "@/lib/notify";
@@ -88,29 +88,37 @@ export async function decide(
   decision: Decision,
   note?: string,
 ): Promise<DecisionResult> {
-  const result = await check(actor, approvalId, decision, note?.trim());
-  await dbFor(actor.org.id).auditLog.create({
-    data: {
-      actorId: actor.id,
-      action: decision === "APPROVE" ? "approve_request" : "deny_request",
-      input: JSON.stringify({ approvalId, ...(note ? { note } : {}) }),
-      outcome: result.outcome,
-      detail: result.message,
-    },
+  const db = dbFor(actor.org.id);
+  // The decision and its audit row are saved together, or neither is.
+  const result = await db.$transaction(async (tx) => {
+    const r = await check(tx, actor, approvalId, decision, note?.trim());
+    await tx.auditLog.create({
+      data: {
+        actorId: actor.id,
+        action: decision === "APPROVE" ? "approve_request" : "deny_request",
+        input: JSON.stringify({ approvalId, ...(note ? { note } : {}) }),
+        outcome: r.outcome,
+        detail: r.message,
+      },
+    });
+    return r;
   });
+  if (result.tell) await notify(db, result.tell.id, result.tell.text);
   return { ok: result.outcome === "APPROVED" || result.outcome === "DENIED" || result.outcome === "PENDING_APPROVAL", message: result.message };
 }
 
 async function check(
+  db: OrgTx,
   actor: CurrentUser,
   approvalId: string,
   decision: Decision,
   note: string | undefined,
-): Promise<{ outcome: AuditOutcome; message: string }> {
+): Promise<{ outcome: AuditOutcome; message: string; tell?: { id: string; text: string } }> {
   const refuse = (message: string) => ({ outcome: "DENIED_BY_POLICY" as const, message });
 
+  const tell = (text: string) => ({ id: a!.requesterId, text });
+
   // Another company's request isn't found at all, so it looks the same as one that doesn't exist.
-  const db = dbFor(actor.org.id);
   const a = await db.approval.findUnique({
     where: { id: approvalId },
     include: { requester: true, app: { include: { departments: true } } },
@@ -138,8 +146,7 @@ async function check(
       data: { status: "DENIED", decidedById: actor.id, decidedAt: new Date(), decisionNote: note },
     });
     if (done.count !== 1) return refuse("Someone else decided this request a moment ago. Refresh to see it.");
-    await notify(db, a.requesterId, `${actor.name} denied your ${appName} request: ${note}`);
-    return { outcome: "DENIED", message: `Denied ${appName} for ${who}.` };
+    return { outcome: "DENIED", message: `Denied ${appName} for ${who}.`, tell: tell(`${actor.name} denied your ${appName} request: ${note}`) };
   }
 
   // APPROVE: the requester must still be active and still allowed this app (they may have changed department).
@@ -157,34 +164,33 @@ async function check(
       data: { managerApprovedById: actor.id, managerApprovedAt: new Date() },
     });
     if (done.count !== 1) return refuse("Someone else decided this request a moment ago. Refresh to see it.");
-    await notify(db, a.requesterId, `${actor.name} approved your ${appName} request. It's high risk, so an IT admin reviews it next.`);
-    return { outcome: "PENDING_APPROVAL", message: `Approved ${appName} for ${who}. It's high risk, so an IT admin reviews it next.` };
+    return {
+      outcome: "PENDING_APPROVAL",
+      message: `Approved ${appName} for ${who}. It's high risk, so an IT admin reviews it next.`,
+      tell: tell(`${actor.name} approved your ${appName} request. It's high risk, so an IT admin reviews it next.`),
+    };
   }
 
-  // Final approval: mark approved, grant access and ask IT to install it together, or none of them.
-  const granted = await db.$transaction(async (tx) => {
-    const done = await tx.approval.updateMany({
-      where: { id: a.id, status: "PENDING", managerApprovedAt: a.managerApprovedAt },
-      data: { status: "APPROVED", decidedById: actor.id, decidedAt: new Date() },
-    });
-    if (done.count !== 1) return null;
-    await tx.grant.upsert({
-      where: { employeeId_appId: { employeeId: a.requesterId, appId: a.appId } },
-      create: { employeeId: a.requesterId, appId: a.appId, source: `APPROVAL:${a.id}` },
-      update: {},
-    });
-    const install = await openInstallTicket(tx, {
-      employeeId: a.requesterId, app: a.app, approvalId: a.id,
-      why: `Approved by ${actor.name}. Reason: ${a.reason}`,
-    });
-    return { install };
+  // Final approval: mark approved, grant access and ask IT to install it (all in decide()'s transaction).
+  const done = await db.approval.updateMany({
+    where: { id: a.id, status: "PENDING", managerApprovedAt: a.managerApprovedAt },
+    data: { status: "APPROVED", decidedById: actor.id, decidedAt: new Date() },
   });
-  if (!granted) return refuse("Someone else decided this request a moment ago. Refresh to see it.");
-  if (granted.install) {
-    const n = granted.install.number;
-    await notify(db, a.requesterId, `${actor.name} approved your ${appName} request. IT will install it on your laptop next (ticket #${n}).`);
-    return { outcome: "APPROVED", message: `Approved ${appName} for ${who}. IT installs it next (ticket #${n}).` };
-  }
-  await notify(db, a.requesterId, `${actor.name} approved your ${appName} request. You now have access.`);
-  return { outcome: "APPROVED", message: `Approved: ${who} now has access to ${appName}.` };
+  if (done.count !== 1) return refuse("Someone else decided this request a moment ago. Refresh to see it.");
+  await db.grant.upsert({
+    where: { employeeId_appId: { employeeId: a.requesterId, appId: a.appId } },
+    create: { employeeId: a.requesterId, appId: a.appId, source: `APPROVAL:${a.id}` },
+    update: {},
+  });
+  const install = await openInstallTicket(db, {
+    employeeId: a.requesterId, app: a.app, approvalId: a.id,
+    why: `Approved by ${actor.name}. Reason: ${a.reason}`,
+  });
+  return install
+    ? {
+        outcome: "APPROVED",
+        message: `Approved ${appName} for ${who}. IT installs it next (ticket #${install.number}).`,
+        tell: tell(`${actor.name} approved your ${appName} request. IT will install it on your laptop next (ticket #${install.number}).`),
+      }
+    : { outcome: "APPROVED", message: `Approved: ${who} now has access to ${appName}.`, tell: tell(`${actor.name} approved your ${appName} request. You now have access.`) };
 }

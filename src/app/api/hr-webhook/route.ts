@@ -1,28 +1,35 @@
-// Simulates the HR system (Workday, Keka...) telling us someone joined, changed job or left.
+// A company's HR system (Workday, Keka...) tells us someone joined, changed job or left.
 // HR is the source of truth for who works here; this applies the same JML rules as the People page.
 //
 //   POST /api/hr-webhook
-//   Authorization: Bearer <HR_WEBHOOK_SECRET>
-//   { "event": "employee.role_changed", "email": "arjun.mehta@acme.test", "title": "Team Lead", "role": "MANAGER" }
+//   Authorization: Bearer <the company's HR key, made on the Settings page>
+//   { "eventId": "hr-2041", "event": "employee.role_changed", "email": "arjun.mehta@acme.test", "title": "Team Lead", "role": "MANAGER" }
 //
-// The secret belongs to one company (HR_WEBHOOK_ORG, default the demo company), so an event can only
-// reach that company's people, whatever email it names.
+// The key belongs to one company, so an event can only reach that company's people, whatever email it names.
+// It can't make anyone an IT admin. The same eventId is never carried out twice, so HR can safely send again.
 //
 // Add "dryRun": true to get the preview without changing anything.
 
-import { timingSafeEqual } from "node:crypto";
+import { createHash } from "node:crypto";
 import { z } from "zod";
-import { dbFor } from "@/lib/db";
-import { DEMO_ORG_ID, ROLES } from "@/lib/domain";
+import { companyForHrKey, withinMinuteLimit } from "@/lib/auth/hr-key";
+import { dbFor, isUniqueClash, type OrgDb } from "@/lib/db";
+import { ROLES } from "@/lib/domain";
 import { applyJoin, applyLeave, applyMove, hrSync, planJoin, planLeave, planMove } from "@/lib/jml";
 
+const MAX_BODY = 50_000;
+const PER_MINUTE = 120; // calls from one company, previews included
+const WRONG_KEYS_PER_MINUTE = 30; // from everyone together; a right key is never held back by these
+const perHour = () => Number(process.env.HR_EVENTS_PER_HOUR) || 500; // changes for one company
+
+const eventId = z.string().trim().min(1).max(100).optional();
 const email = z.string().trim().toLowerCase().email().max(200);
 const Event = z.discriminatedUnion("event", [
   z.object({
     event: z.literal("employee.joined"),
     name: z.string().max(100), email, title: z.string().max(100), role: z.enum(ROLES).default("EMPLOYEE"),
     department: z.string().max(20), managerEmail: email.nullable().optional(), location: z.string().max(40),
-    dryRun: z.boolean().optional(),
+    eventId, dryRun: z.boolean().optional(),
   }),
   z.object({
     // A promotion, transfer or location move: send only what changed.
@@ -30,48 +37,81 @@ const Event = z.discriminatedUnion("event", [
     email, title: z.string().max(100).optional(), role: z.enum(ROLES).optional(), department: z.string().max(20).optional(),
     managerEmail: email.nullable().optional(), location: z.string().max(40).optional(),
     newReportEmails: z.array(email).max(60).optional(),
-    dryRun: z.boolean().optional(),
+    eventId, dryRun: z.boolean().optional(),
   }),
-  z.object({ event: z.literal("employee.left"), email, dryRun: z.boolean().optional() }),
+  z.object({ event: z.literal("employee.left"), email, eventId, dryRun: z.boolean().optional() }),
 ]);
 
-function authorized(req: Request) {
-  const secret = process.env.HR_WEBHOOK_SECRET;
-  if (!secret) return "disabled";
-  const given = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? "";
-  const a = Buffer.from(given);
-  const b = Buffer.from(secret);
-  return a.length === b.length && timingSafeEqual(a, b) ? "ok" : "denied";
-}
-
 const reply = (status: number, body: object) => Response.json(body, { status });
-
-const orgId = () => process.env.HR_WEBHOOK_ORG || DEMO_ORG_ID;
-
-async function idOf(addr: string) {
-  return (await dbFor(orgId()).employee.findFirst({ where: { email: addr }, select: { id: true } }))?.id ?? null;
-}
+const tooMany = (error: string, seconds: number) => Response.json({ error }, { status: 429, headers: { "Retry-After": String(seconds) } });
 
 export async function POST(req: Request) {
-  const auth = authorized(req);
-  if (auth === "disabled") return reply(503, { error: "HR sync is turned off. Set HR_WEBHOOK_SECRET to turn it on." });
-  if (auth === "denied") return reply(401, { error: "Wrong or missing secret." });
+  const org = await companyForHrKey(req.headers.get("authorization")?.replace(/^Bearer\s+/i, "").trim() ?? "");
+  if (!org) {
+    if (!withinMinuteLimit("wrong keys", WRONG_KEYS_PER_MINUTE)) return tooMany("Too many wrong keys. Try again in a minute.", 60);
+    return reply(401, { error: "Wrong or missing HR key." });
+  }
+  if (!withinMinuteLimit(`org:${org.id}`, PER_MINUTE)) return tooMany("Too many calls. Try again in a minute.", 60);
 
-  const db = dbFor(orgId());
-  const org = await db.organization.findFirst({ select: { id: true, name: true } });
-  if (!org) return reply(503, { error: "HR sync is turned off. HR_WEBHOOK_ORG doesn't name a company." });
-  const hr = hrSync(org);
-
+  if (Number(req.headers.get("content-length")) > MAX_BODY) return reply(413, { error: "The event is too large." });
+  const text = await req.text();
+  if (text.length > MAX_BODY) return reply(413, { error: "The event is too large." });
   let body: unknown;
   try {
-    body = await req.json();
+    body = JSON.parse(text);
   } catch {
     return reply(400, { error: "The body must be JSON." });
   }
   const parsed = Event.safeParse(body);
   if (!parsed.success) return reply(400, { error: "Invalid event.", issues: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`) });
   const ev = parsed.data;
+  const db = dbFor(org.id);
 
+  if (ev.dryRun) return (await handle(db, org, ev)).response;
+  if (!ev.eventId) return reply(400, { error: "Add an eventId: a different one for each event, and the same one when you send an event again." });
+
+  const claim = await claimEvent(db, ev, createHash("sha256").update(text).digest("hex"));
+  if ("answer" in claim) return claim.answer;
+  const finish = (status: "DONE" | "REFUSED", detail: string) => db.hrEvent.update({ where: { id: claim.id }, data: { status, detail: detail.slice(0, 1000) } });
+  try {
+    const { response, done, detail } = await handle(db, org, ev);
+    await finish(done ? "DONE" : "REFUSED", detail);
+    return response;
+  } catch (err) {
+    // Changes are all-or-nothing, but if this came after them, the event stays STARTED and won't run again.
+    console.error("[hr-webhook]", err instanceof Error ? err.message : err);
+    return reply(500, { error: "Something went wrong. Check the person on the People page before sending this again with a new eventId." });
+  }
+}
+
+type Ev = z.infer<typeof Event>;
+
+/** Takes the event so only one call can carry it out, or answers for one we've seen before. */
+async function claimEvent(db: OrgDb, ev: Ev, bodyHash: string): Promise<{ id: string } | { answer: Response }> {
+  const seen = await db.hrEvent.findFirst({ where: { eventId: ev.eventId } });
+  if (seen) {
+    if (seen.bodyHash !== bodyHash) return { answer: reply(409, { error: "That eventId was already used for a different event." }) };
+    if (seen.status === "DONE") return { answer: reply(200, { ok: true, repeated: true, changes: [] }) };
+    // Refused earlier, e.g. because the manager wasn't added yet. It changed nothing, so it may be tried again.
+    const again = seen.status === "REFUSED" && (await db.hrEvent.updateMany({ where: { id: seen.id, status: "REFUSED" }, data: { status: "STARTED" } })).count === 1;
+    return again ? { id: seen.id } : { answer: reply(409, { error: "This event started but didn't finish. Check the person on the People page; to send it again, use a new eventId." }) };
+  }
+  const lastHour = await db.hrEvent.count({ where: { createdAt: { gte: new Date(Date.now() - 3_600_000) } } });
+  if (lastHour >= perHour()) return { answer: tooMany(`More than ${perHour()} changes in an hour. Try again later.`, 600) };
+  try {
+    return await db.hrEvent.create({ data: { eventId: ev.eventId!, bodyHash, event: ev.event, email: ev.email, status: "STARTED" }, select: { id: true } });
+  } catch (err) {
+    if (isUniqueClash(err)) return { answer: reply(409, { error: "This event is being handled right now." }) };
+    throw err;
+  }
+}
+
+type Handled = { response: Response; done: boolean; detail: string };
+
+async function handle(db: OrgDb, org: { id: string; name: string }, ev: Ev): Promise<Handled> {
+  const hr = hrSync(org);
+  const idOf = async (addr: string) => (await db.employee.findFirst({ where: { email: addr }, select: { id: true } }))?.id ?? null;
+  const notFound = (addr: string): Handled => ({ response: reply(404, { error: `No employee with email ${addr}.` }), done: false, detail: `No employee with email ${addr}.` });
   // Every email named must belong to someone, so a typo can't silently drop a manager.
   const missing = async (addrs: (string | null | undefined)[]) => {
     for (const a of addrs) if (a && !(await idOf(a))) return a;
@@ -80,22 +120,18 @@ export async function POST(req: Request) {
 
   if (ev.event === "employee.joined") {
     const gone = await missing([ev.managerEmail]);
-    if (gone) return reply(404, { error: `No employee with email ${gone}.` });
+    if (gone) return notFound(gone);
     const input = { name: ev.name, email: ev.email, title: ev.title, role: ev.role, departmentId: ev.department, managerId: ev.managerEmail ? await idOf(ev.managerEmail) : null, location: ev.location };
-    if (ev.dryRun) return preview(await planJoin(db, hr, input));
-    return result(await applyJoin(hr, input));
+    return ev.dryRun ? preview(await planJoin(db, hr, input)) : result(await applyJoin(hr, input));
   }
 
   const employeeId = await idOf(ev.email);
-  if (!employeeId) return reply(404, { error: `No employee with email ${ev.email}.` });
+  if (!employeeId) return notFound(ev.email);
 
-  if (ev.event === "employee.left") {
-    if (ev.dryRun) return preview(await planLeave(db, hr, { employeeId }));
-    return result(await applyLeave(hr, { employeeId }));
-  }
+  if (ev.event === "employee.left") return ev.dryRun ? preview(await planLeave(db, hr, { employeeId })) : result(await applyLeave(hr, { employeeId }));
 
   const gone = await missing([ev.managerEmail, ...(ev.newReportEmails ?? [])]);
-  if (gone) return reply(404, { error: `No employee with email ${gone}.` });
+  if (gone) return notFound(gone);
   const now = await db.employee.findUniqueOrThrow({ where: { id: employeeId } });
   const input = {
     employeeId,
@@ -106,13 +142,13 @@ export async function POST(req: Request) {
     location: ev.location,
     newReportIds: ev.newReportEmails ? ((await Promise.all(ev.newReportEmails.map(idOf))) as string[]) : undefined,
   };
-  if (ev.dryRun) return preview(await planMove(db, hr, input));
-  return result(await applyMove(hr, input));
+  return ev.dryRun ? preview(await planMove(db, hr, input)) : result(await applyMove(hr, input));
 }
 
-function preview(p: { errors: string[]; changes: string[] }) {
-  return reply(p.errors.length ? 422 : 200, { dryRun: true, ok: p.errors.length === 0, errors: p.errors, changes: p.changes });
+function preview(p: { errors: string[]; changes: string[] }): Handled {
+  const ok = p.errors.length === 0;
+  return { response: reply(ok ? 200 : 422, { dryRun: true, ok, errors: p.errors, changes: p.changes }), done: false, detail: "" };
 }
-function result(r: { ok: boolean; message: string; changes: string[] }) {
-  return reply(r.ok ? 200 : 422, { ok: r.ok, ...(r.ok ? { changes: r.changes } : { errors: [r.message] }) });
+function result(r: { ok: boolean; message: string; changes: string[] }): Handled {
+  return { response: reply(r.ok ? 200 : 422, { ok: r.ok, ...(r.ok ? { changes: r.changes } : { errors: [r.message] }) }), done: r.ok, detail: r.ok ? r.changes.join("; ") : r.message };
 }

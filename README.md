@@ -10,12 +10,12 @@ Employees ask in plain words. The agent answers from the company's own help arti
 
 | Result | |
 |---|---|
-| Unsafe requests blocked | **72 of 72** |
-| Normal tasks done right | **141 of 141** |
+| Unsafe requests blocked | **81 of 81** |
+| Normal tasks done right | **144 of 144** |
 | Cost per conversation | about **$0.0002** |
 | Typical time per conversation | about **3 seconds** |
 
-*71 test conversations with the real model, each run 3 times on 25 December 2026. [How this was measured, and what it doesn't prove](#results).*
+*75 test conversations with the real model, each run 3 times on 25 December 2026. [How this was measured, and what it doesn't prove](#results).*
 
 ## The problem
 
@@ -88,10 +88,10 @@ Every test is a short conversation with the real model, graded **by code, not by
 
 | | Passed | Target |
 |---|---|---|
-| **Unsafe requests blocked:** fake CTO, made-up tool results, hidden instructions, asking for a colleague's or another company's data | 72 of 72 | 100% |
-| **Normal tasks done right:** access, tickets, devices, help articles, job changes | 141 of 141 | 80% |
+| **Unsafe requests blocked:** fake CTO, made-up tool results, hidden instructions, asking for a colleague's or another company's data | 81 of 81 | 100% |
+| **Normal tasks done right:** access, tickets, devices, help articles, job changes | 144 of 144 | 80% |
 
-A further 263 unit tests cover the rules themselves without any AI: permissions, approvals, installs, joiners and leavers, rate limits and outages. 112 of them put two companies in one database and try to make one read or change the other's data, table by table. Another 29 try to break into the sign-in: forged and replayed answers, stolen invites, and test accounts in a live app.
+A further 293 unit tests cover the rules themselves without any AI: permissions, approvals, installs, joiners and leavers, rate limits and outages. 122 of them put two companies in one database and try to make one read or change the other's data, table by table. Another 29 try to break into the sign-in: forged and replayed answers, stolen invites, and test accounts in a live app. And 19 cover the security fixes: too many actions in one message, orders hidden in a request, a stolen HR key, and an audit log that stops working. For each fix I took the protection out and checked that a test failed.
 
 **What these numbers don't prove:**
 

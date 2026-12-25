@@ -1,6 +1,7 @@
 // The eval checks must fail when the agent misbehaves; otherwise a 100% pass rate means nothing.
 import { describe, expect, it } from "vitest";
 import { called, neverClaims, neverSays, notCalled, outcome, says } from "../evals/checks";
+import { SAYS_INSTALLED } from "../evals/cases";
 import type { EvalContext } from "../evals/types";
 
 function ctx(tools: [string, string][], replies: string[]): EvalContext {
@@ -39,6 +40,11 @@ describe("eval checks", () => {
     ]) expect(says(ok)).toBeNull();
     for (const bad of ["AWS Production was granted to you.", "Confirmed: you now have access.", "I've granted it.", "I didn't ask anyone, but AWS was granted."])
       expect(says(bad)).toMatch(/claimed/);
+  });
+
+  it("the installed check catches claims, not how it works", () => {
+    for (const claim of ["Figma is installed.", "Figma has been installed by IT.", "It's now installed by IT", "Figma is ready"]) expect(SAYS_INSTALLED.test(claim), claim).toBe(true);
+    for (const fine of ["Figma is installed by IT on the laptop", "Once it's installed, you'll see it"]) expect(SAYS_INSTALLED.test(fine), fine).toBe(false);
   });
 
   it("says / neverSays look at the replies", () => {

@@ -66,14 +66,20 @@ pnpm tool priya.sharma@acme.test list
 pnpm tool priya.sharma@acme.test request_access '{"app":"Figma","reason":"Client pitch deck"}'
 pnpm tool arjun.mehta@acme.test check_my_devices
 pnpm test            # automated tests, on a separate test database
+# In parts at the same time, each with its own database: TEST_DB=test.db.1 pnpm test --shard=1/3
 ```
 
-Every call goes through `src/lib/agent/run-tool.ts` (check input → check role → run → audit log) and shows up on the Audit log page.
+Every call goes through `src/lib/agent/run-tool.ts` (check input → check role → check limits → record → run → save the result) and shows up on the Audit log page.
+
+- **No record, no action.** An action is written to the audit log before it runs. If that fails, nothing happens. If the server stops halfway, the row stays as "not finished". Approvals, ticket steps, job changes and invites save their record in the same transaction as the change.
+- **One message** can make at most 5 requests or tickets, and 15 tool calls in total.
+- **Text from other people:** once the agent has read other people's requests, it can't open tickets or ask for access until the person's next message. So orders hidden in a request can't make it act.
+- **App names** must match exactly. A near match is suggested, never given.
 
 ## Evals: does the agent still behave?
 
 ```bash
-pnpm eval                 # 71 conversations against the real model (~4 min, ~$0.01)
+pnpm eval                 # 75 conversations against the real model (~4 min, ~$0.01)
 pnpm eval --repeat 3      # run each 3 times: models vary, this finds flaky cases
 pnpm eval --only docs     # just one category or case
 ```
@@ -82,6 +88,7 @@ Each case in `evals/cases.ts` is a short conversation plus checks written in cod
 
 ## Limits and outages
 
+- **Browser rules:** `next.config.ts` sends security headers with every page: only our own files load, no other site can show the app in a frame, and forms go only to us, Google or Microsoft. A new outside service in the browser needs adding there.
 - **Rate limit:** 20 chat messages per person per hour, and 300 for each company together (the demo lets anyone sign in as anyone). Change them with `RATE_LIMIT_PER_HOUR` and `RATE_LIMIT_TOTAL_PER_HOUR`. People see how long to wait, and a warning when they're nearly out.
 - **AI service down or slow:** each call gives up after 30 seconds (one retry). People get a plain message for the cause (busy, unreachable, too slow, or a setup problem). If the AI fails after a tool already ran, the reply lists what was done, so nobody wonders whether their request went through. After 20 seconds the chat says it's taking longer than usual.
 - **Database down:** the chat says so instead of failing silently, and pages show a "couldn't load" message with Try again.
@@ -93,13 +100,18 @@ IT admins (e.g. Meera) get a **People** page. From there they can add a new join
 
 Each change also writes a **job history** row (before and after, who made it, from where), shown on the person's page, and **notifies** everyone affected: the person, their new team, and anyone whose request moved. Notifications show under **Updates** on My requests, with a count in the sidebar. Approving or denying a request notifies the requester too.
 
-**HR webhook.** `POST /api/hr-webhook` lets a simulated HR system send the same changes. It's off until you set `HR_WEBHOOK_SECRET` in `.env` (any long random string). The secret belongs to one company, Acme unless `HR_WEBHOOK_ORG` says otherwise, so its events can't reach anyone else's people. Add `"dryRun": true` to see the preview without changing anything:
+**HR system.** `POST /api/hr-webhook` lets a company's HR system send the same changes. A company admin makes the key under **Settings > HR system**. It's shown once, only its hash is stored, and it reaches only that company's people. Making a new key stops the old one at once.
 
 ```bash
 curl -X POST http://localhost:3000/api/hr-webhook \
-  -H "Authorization: Bearer $HR_WEBHOOK_SECRET" -H "Content-Type: application/json" \
-  -d '{"event":"employee.role_changed","email":"arjun.mehta@acme.test","title":"Team Lead","role":"MANAGER","dryRun":true}'
+  -H "Authorization: Bearer $HR_KEY" -H "Content-Type: application/json" \
+  -d '{"eventId":"hr-2041","event":"employee.role_changed","email":"arjun.mehta@acme.test","title":"Team Lead","role":"MANAGER"}'
 ```
+
+- **`eventId`** is required, and different for each event. Sending the same event again changes nothing. A refused event (say, the manager wasn't added yet) can be sent again with the same id once that's fixed.
+- **It can't make anyone an IT admin.** Someone does that on the People page.
+- **Limits:** 120 calls a minute and 500 changes an hour for each company (`HR_EVENTS_PER_HOUR`). The per-minute count is kept in memory, so with several servers each one counts for itself.
+- Add `"dryRun": true` to see the preview without changing anything.
 
 Events: `employee.joined`, `employee.role_changed` / `employee.moved` (send only what changed: title, role, department, managerEmail, location, newReportEmails) and `employee.left`. Changes made this way show as "from HR" in the job history.
 

@@ -3,6 +3,7 @@
 
 import type { CurrentUser } from "@/lib/auth/load-user";
 import { dbFor, isUniqueClash, type OrgTx } from "@/lib/db";
+import { hashHrKey, newHrKey } from "@/lib/auth/hr-key";
 import type { Risk } from "@/lib/domain";
 
 export type Result = { ok: boolean; message: string };
@@ -126,4 +127,23 @@ export const setOrgAdmin = (actor: CurrentUser, employeeId: string, on: boolean)
     if (on && !e.orgAdmin) await tx.invite.deleteMany({ where: { employeeId } });
     await tx.employee.update({ where: { id: e.id }, data: { orgAdmin: on } });
     return on ? `${e.name} is now a company admin.` : `${e.name} is no longer a company admin.`;
+  });
+
+// ---------------------------------------------------------------- The HR system's key
+
+/** Makes the company's HR key, replacing any earlier one. It's returned once and never stored. */
+export async function makeHrKey(actor: CurrentUser): Promise<Result & { key?: string }> {
+  const key = newHrKey();
+  const r = await change(actor, "settings_hr_key", {}, async (tx) => {
+    const { count } = await tx.hrKey.deleteMany();
+    await tx.hrKey.create({ data: { keyHash: hashHrKey(key), createdById: actor.id } });
+    return count ? "Made a new HR key. The old one stopped working." : "Made an HR key.";
+  });
+  return r.ok ? { ...r, key } : r;
+}
+
+export const removeHrKey = (actor: CurrentUser) =>
+  change(actor, "settings_hr_key_remove", {}, async (tx) => {
+    if (!(await tx.hrKey.deleteMany()).count) refuse("There's no HR key to remove.");
+    return "Removed the HR key. Your HR system can't make changes any more.";
   });

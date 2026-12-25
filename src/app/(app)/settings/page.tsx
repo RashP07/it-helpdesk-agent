@@ -3,7 +3,7 @@ import { requirePage } from "@/lib/auth/current-user";
 import { dbFor } from "@/lib/db";
 import type { Risk } from "@/lib/domain";
 import { Loading, NoAccess, PageShell } from "../page-shell";
-import { Admins, Apps, NameList } from "./forms";
+import { Admins, Apps, HrKey, NameList } from "./forms";
 
 export default function SettingsPage() {
   return (
@@ -22,12 +22,15 @@ async function Content() {
   if (!allowed) return <NoAccess page="Settings" role={user.role} />;
 
   const db = dbFor(user.org.id);
-  const [people, offices, departments, apps] = await Promise.all([
+  const [people, offices, departments, apps, hrKey, lastEvent] = await Promise.all([
     db.employee.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true, title: true, orgAdmin: true, location: true, departmentId: true } }),
     db.office.findMany({ orderBy: { name: "asc" } }),
     db.department.findMany({ orderBy: { name: "asc" } }),
     db.app.findMany({ include: { departments: true }, orderBy: { name: "asc" } }),
+    db.hrKey.findFirst({ include: { createdBy: { select: { name: true } } } }),
+    db.hrEvent.findFirst({ orderBy: { createdAt: "desc" } }),
   ]);
+  const day = (d: Date) => d.toISOString().slice(0, 10);
   const depts = departments.map((d) => ({ id: d.id, name: d.name, note: count(people.filter((p) => p.departmentId === d.id).length) }));
 
   return (
@@ -51,6 +54,9 @@ async function Content() {
           admins={people.filter((p) => p.orgAdmin).map((p) => ({ id: p.id, name: p.name, note: p.title }))}
           others={people.filter((p) => !p.orgAdmin).map((p) => ({ value: p.id, label: p.name, meta: p.title }))}
         />
+      </Section>
+      <Section title="HR system" lead="Your HR system can tell this app when someone joins, changes job or leaves. It can't make anyone an IT admin.">
+        <HrKey made={hrKey && `Made by ${hrKey.createdBy.name} on ${day(hrKey.createdAt)}. ${lastEvent ? `Last event: ${day(lastEvent.createdAt)}.` : "No events yet."}`} />
       </Section>
     </>
   );

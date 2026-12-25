@@ -8,7 +8,7 @@ import { rejectTool, runTool } from "./run-tool";
 import { toolDefinitionsFor } from "./tools";
 import { systemPrompt } from "./prompt";
 import { pickModel } from "./route-model";
-import type { ToolResult } from "./types";
+import type { Budget, ToolResult } from "./types";
 
 /** Stops a model that keeps calling tools without answering. */
 const MAX_STEPS = 6;
@@ -40,6 +40,7 @@ export async function runAgent(
   const tools = toolDefinitionsFor(user.role);
   const steps: ToolStep[] = [];
   let corrected = false;
+  const budget: Budget = { calls: 0, changes: 0, readOthersText: false, locked: false };
   const usage = { promptTokens: 0, completionTokens: 0, costUsd: 0, calls: 0, models: [] as string[] };
 
   for (let step = 0; step < MAX_STEPS; step++) {
@@ -80,6 +81,8 @@ export async function runAgent(
     // Keep the assistant message exactly as returned (it may carry reasoning the provider needs back).
     messages.push(message as ChatCompletionMessageParam);
 
+    // Calls the model picks together were picked before it saw any of their results, so the lock starts a step later.
+    budget.locked = budget.readOthersText;
     for (const call of calls) {
       let input: unknown;
       let result: ToolResult;
@@ -91,10 +94,10 @@ export async function runAgent(
       if (input === undefined) {
         // Bad JSON from the model: tell it, don't run anything (the attempt is still audited).
         input = {};
-        result = await rejectTool(call.function.name, call.function.arguments ?? "", { user }, "The tool arguments were not valid JSON. Try again.");
+        result = await rejectTool(call.function.name, call.function.arguments ?? "", { user, budget }, "The tool arguments were not valid JSON. Try again.");
       } else {
         // Only JSON errors are caught above: a tool that ran must never be reported as "not run".
-        result = await runTool(call.function.name, input, { user });
+        result = await runTool(call.function.name, input, { user, budget });
       }
       const done: ToolStep = { tool: call.function.name, input, result };
       steps.push(done);

@@ -16,16 +16,16 @@ Severity: **High** = blocks a real use or deploy · **Medium** = wrong result pe
 | 7 | ~~Medium~~ ✅ | Access | Two requests for the same app at the same moment create two pending approvals. Two low-risk requests at once crash on the second grant instead of saying "you already have it". **Fixed:** check-and-create runs in one transaction; a double grant answers "you already have it". | `tools/access.ts` |
 | 8 | ~~Medium~~ ✅ | JML | Offboarding someone leaves their assigned tickets with an inactive person. **Fixed:** their open tickets go back to the IT queue (unassigned, OPEN), shown in the preview, and requesters are told. | `jml.ts` `planLeave` |
 | 9 | ~~Medium~~ ✅ | JML | An HR webhook move can create a manager loop (A→B→C→A). The People page can't, because it only offers employees as new reports. **Fixed:** the move is checked against the reporting lines as they will be after it. | `jml.ts` `checkManager` |
-| 10 | Low | Agent | A vague app name ("work", "o") matches the first app containing those letters. A low-risk one is then granted straight away. | `tools/helpers.ts` `findApp` |
+| 10 | ~~Low~~ ✅ | Agent | A vague app name ("work", "o") matches the first app containing those letters. A low-risk one is then granted straight away. **Fixed:** only the full name or id gives an app; a near match is suggested. | `tools/helpers.ts` `findApp` |
 | 11 | Low | Agent | If the model returns an empty message after a tool already ran, the steps aren't saved, so on the next turn the agent doesn't know the action happened. | `agent.ts` |
-| 12 | Low | Agent | One model turn can make any number of tool calls (e.g. 40 tickets from one message); the rate limit counts messages, not actions. | `agent.ts` |
+| 12 | ~~Low~~ ✅ | Agent | One model turn can make any number of tool calls (e.g. 40 tickets from one message); the rate limit counts messages, not actions. **Fixed:** at most 5 changes and 15 calls per message. | `agent.ts` |
 | 13 | ~~Low~~ ✅ | Agent | Tool calls with bad JSON aren't written to the audit log. **Fixed** (same code as #2): refused calls are audited. | `agent.ts` |
-| 14 | Low | Security | An employee's request reason is shown word for word to their manager's agent, so an instruction hidden in it reaches that agent. Approvals still need a human. | `tools/approvals.ts` |
-| 15 | Low | Security | `HR_WEBHOOK_SECRET` has no minimum length, and the webhook has no rate limit. | `api/hr-webhook/route.ts` |
+| 14 | ~~Low~~ ✅ | Security | An employee's request reason is shown word for word to their manager's agent, so an instruction hidden in it reaches that agent. Approvals still need a human. **Fixed:** the text is marked as written by the requester, and after reading it the agent can't change anything until the next message. | `tools/approvals.ts` |
+| 15 | ~~Low~~ ✅ | Security | `HR_WEBHOOK_SECRET` has no minimum length, and the webhook has no rate limit. **Fixed:** each company makes its own random key in Settings, with limits per minute and per hour. | `api/hr-webhook/route.ts` |
 | 16 | Low | Approvals | A request can get stuck if its approver leaves and no other IT admin is eligible, or if the only IT admin left already did the manager step. | `jml.ts`, `approvals.ts` |
 | 17 | Low | Approvals | A demoted IT admin keeps requests they got only as the IT fallback. | `jml.ts` |
 | 18 | Low | Approvals | If a request is rerouted at the same moment as a decision, the old approver's decision can still land (millisecond window). | `approvals.ts` |
-| 19 | Low | Audit | Rejected HR joiner events, and JML changes that fail mid-way, leave no audit row. | `jml.ts` |
+| 19 | ~~Low~~ ✅ | Audit | Rejected HR joiner events, and JML changes that fail mid-way, leave no audit row. **Fixed:** a refused event is kept with its reason, and a failed job change leaves an ERROR row. | `jml.ts` |
 | 20 | Low | Dates | Warranty end dates show one day early on an Indian-time machine (stored at local midnight, printed in UTC). | `prisma/seed.ts`, `tools/devices.ts` |
 | 21 | Low | Dates | Request and approval dates use the server's time zone (UTC on Vercel); audit and history times are UTC but not labelled. | `approvals/`, `requests/`, `audit/`, `people/[id]/` pages |
 | 22 | ~~Low~~ ✅ | Login | Sign-in errors were never shown, and people who had left were still listed as demo users. **Fixed:** each problem says what to do, and leavers aren't listed. | `src/app/login/page.tsx` |
@@ -61,7 +61,7 @@ Severity: **High** = blocks a real use or deploy · **Medium** = wrong result pe
 - **Stage 13:** the live link (needs #1), and publishing the post.
 - **Model routing:** built but off until `LLM_MODEL_STRONG` is set.
 - **Email:** the app can't send any yet, so an admin copies an invite link and sends it.
-- **Untested:** the HR webhook against a live secret, and outage handling against a real outage.
+- **Untested:** the HR connection with a real HR system, and outage handling against a real outage.
 
 ## Checked and found correct
 

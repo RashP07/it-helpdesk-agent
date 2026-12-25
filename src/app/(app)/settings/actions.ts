@@ -33,5 +33,10 @@ export const addDepartment = async (input: string) => run(name, input, settings.
 export const removeDepartment = async (input: string) => run(id, input, settings.removeDepartment);
 export const saveApp = async (input: z.infer<typeof App>) => run(App, input, settings.saveApp);
 export const removeApp = async (input: string) => run(id, input, settings.removeApp);
+export const removeHrKey = async () => run(z.null(), null, settings.removeHrKey);
+export async function makeHrKey(): Promise<Result & { key?: string }> {
+  const user = await getCurrentUser();
+  return user ? settings.makeHrKey(user) : { ok: false, message: "Your session ended. Please sign in again." };
+}
 export const setOrgAdmin = async (employeeId: string, on: boolean) =>
   run(z.object({ employeeId: id, on: z.boolean() }), { employeeId, on }, (user, v) => settings.setOrgAdmin(user, v.employeeId, v.on));

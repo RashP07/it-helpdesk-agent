@@ -51,9 +51,9 @@ describe("things happening at the same moment", () => {
 });
 
 describe("audit log failures (#2)", () => {
-  it("a tool that ran still reports success if its audit row can't be written", async () => {
+  it("a tool that ran still reports success if the result can't be added to its audit row", async () => {
     const who = await as(await person("ENG", "EMPLOYEE", null));
-    const spy = vi.spyOn(db.auditLog, "create").mockRejectedValueOnce(new Error("database is locked"));
+    const spy = vi.spyOn(db.auditLog, "update").mockRejectedValueOnce(new Error("database is locked"));
     const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
     const r = await runTool("create_ticket", { type: "PROBLEM", title: "Printer jam", description: "Floor 3 printer", category: "HARDWARE" }, { user: who });
     spy.mockRestore();

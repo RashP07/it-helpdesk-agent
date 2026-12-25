@@ -125,6 +125,9 @@ async function itAdminCount(c: OrgTx, excluding: string) {
   return c.employee.count({ where: { role: "IT_ADMIN", active: true, id: { not: excluding } } });
 }
 
+/** So a stolen HR key can't be used to become an admin. */
+const HR_NO_ADMINS = "The HR system can't make someone an IT admin. An IT admin or company admin does that on the People page.";
+
 function requireAdmin(actor: Actor) {
   return isHr(actor) || actor.role === "IT_ADMIN" || actor.orgAdmin ? null : "Only IT admins and company admins can change who works here.";
 }
@@ -171,6 +174,7 @@ export async function planJoin(c: OrgTx, actor: Actor, input: JoinInput): Promis
   const dept = await c.department.findFirst({ where: { id: input.departmentId } });
   if (!dept) errors.push("Choose a department.");
   if (input.role === "IT_ADMIN" && input.departmentId !== "IT") errors.push("Only people in IT can be IT admins.");
+  if (input.role === "IT_ADMIN" && isHr(actor)) errors.push(HR_NO_ADMINS);
   const managerError = await checkManager(c, input.managerId, null);
   if (managerError) errors.push(managerError);
   if (errors.length) return { errors, changes, ops };
@@ -230,6 +234,7 @@ export async function planMove(c: OrgTx, actor: Actor, input: MoveInput): Promis
   const dept = await c.department.findFirst({ where: { id: input.departmentId } });
   if (!dept) errors.push("Choose a department.");
   if (input.role === "IT_ADMIN" && input.departmentId !== "IT") errors.push("Only people in IT can be IT admins.");
+  if (input.role === "IT_ADMIN" && e.role !== "IT_ADMIN" && isHr(actor)) errors.push(HR_NO_ADMINS);
   const location = input.location ?? e.location;
   const office = await officeName(c, location);
   if (!office && location !== e.location) errors.push("Choose a location.");
@@ -569,40 +574,36 @@ async function apply(
   input: unknown,
   plan: (c: OrgTx) => Promise<Plan>,
   subjectId: string | null,
-): Promise<JmlResult> {
+): Promise<JmlResult & { employeeId?: string }> {
   const db = dbFor(actor.org.id);
-  const result = await db.$transaction(async (tx) => {
-    const p = await plan(tx); // planned again on the state right now, not the one the preview saw
-    if (p.errors.length) return { ok: false, message: p.errors.join(" "), changes: [] };
-    await run(tx, actor, p.ops);
-    return { ok: true, message: "Done.", changes: p.changes };
-  });
-  // The audit log names an employee. For HR events that's the person changed, and the source says HR.
-  // Someone who isn't in this company can't be named in its log (nothing was changed either).
-  const subject = subjectId ? await db.employee.findUnique({ where: { id: subjectId }, select: { id: true } }) : null;
-  const who = personId(actor) ?? subject?.id;
-  if (!who) return result;
-  await db.auditLog.create({
-    data: {
-      actorId: who,
-      action: isHr(actor) ? `${action}:hr_sync` : action,
-      input: JSON.stringify(input),
-      outcome: result.ok ? "SUCCESS" : "DENIED_BY_POLICY",
-      detail: (result.ok ? result.changes.join("; ") : result.message).slice(0, 1000),
-    },
-  });
-  return result;
+  // The audit log names an employee. For HR events that's the person changed, and the action says HR.
+  const log = async (c: OrgTx, subjectId: string | null | undefined, outcome: string, detail: string) => {
+    // Someone who isn't in this company can't be named in its log (nothing was changed either).
+    const who = personId(actor) ?? (subjectId ? (await c.employee.findUnique({ where: { id: subjectId }, select: { id: true } }))?.id : null);
+    if (!who) return;
+    await c.auditLog.create({
+      data: { actorId: who, action: isHr(actor) ? `${action}:hr_sync` : action, input: JSON.stringify(input), outcome, detail: detail.slice(0, 1000) },
+    });
+  };
+  try {
+    return await db.$transaction(async (tx) => {
+      const p = await plan(tx); // planned again on the state right now, not the one the preview saw
+      const created = p.ops.find((o) => o.t === "create")?.data.id;
+      if (p.errors.length) {
+        await log(tx, subjectId, "DENIED_BY_POLICY", p.errors.join(" "));
+        return { ok: false, message: p.errors.join(" "), changes: [] };
+      }
+      await run(tx, actor, p.ops);
+      // In the same transaction: the change and its record are saved together, or neither is.
+      await log(tx, subjectId ?? created, "SUCCESS", p.changes.join("; "));
+      return { ok: true, message: "Done.", changes: p.changes, employeeId: created };
+    });
+  } catch (err) {
+    await log(db, subjectId, "ERROR", "Something went wrong, so nothing was changed.").catch(() => {});
+    throw err;
+  }
 }
 
-export async function applyJoin(actor: Actor, input: JoinInput) {
-  const result = await apply("jml_join", actor, input, (c) => planJoin(c, actor, input), null);
-  const db = dbFor(actor.org.id);
-  const created = result.ok ? await db.employee.findFirst({ where: { email: input.email.trim().toLowerCase() }, select: { id: true } }) : null;
-  // The joiner didn't exist when apply() ran, so an HR-made join is logged here, against them.
-  if (created && isHr(actor)) {
-    await db.auditLog.create({ data: { actorId: created.id, action: "jml_join:hr_sync", input: JSON.stringify(input), outcome: "SUCCESS", detail: result.changes.join("; ").slice(0, 1000) } });
-  }
-  return { ...result, employeeId: created?.id };
-}
+export const applyJoin = (actor: Actor, input: JoinInput) => apply("jml_join", actor, input, (c) => planJoin(c, actor, input), null);
 export const applyMove = (actor: Actor, input: MoveInput) => apply("jml_move", actor, input, (c) => planMove(c, actor, input), input.employeeId);
 export const applyLeave = (actor: Actor, input: LeaveInput) => apply("jml_leave", actor, input, (c) => planLeave(c, actor, input), input.employeeId);

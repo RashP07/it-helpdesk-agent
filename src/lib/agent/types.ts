@@ -2,8 +2,18 @@ import type { z } from "zod";
 import type { AuditOutcome } from "@/lib/domain";
 import type { CurrentUser } from "@/lib/auth/load-user";
 
+/** What one chat message has used up so far. The agent loop makes a new one for every message. */
+export type Budget = {
+  calls: number;
+  changes: number;
+  /** A tool result held text typed by other people. */
+  readOthersText: boolean;
+  /** The model has now seen that text, so nothing may be changed until the person's next message. */
+  locked: boolean;
+};
+
 /** Who the tool runs for. Always built from the session, never from chat text. */
-export type ToolContext = { user: CurrentUser };
+export type ToolContext = { user: CurrentUser; budget?: Budget };
 
 /** What a tool reports back. `message` is written for the LLM to relay to the employee. */
 export type ToolResult = {
@@ -17,6 +27,10 @@ export type Tool<S extends z.ZodType = z.ZodType> = {
   /** Read by the LLM to decide when to call the tool. */
   description: string;
   input: S;
+  /** It creates or changes something. Recorded before it runs, and limited per message. */
+  changes?: true;
+  /** Its result can hold text typed by other people. After that, this message can't change anything. */
+  othersText?: true;
   run: (input: z.infer<S>, ctx: ToolContext) => Promise<ToolResult>;
 };
 

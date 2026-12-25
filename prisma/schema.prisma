@@ -44,6 +44,8 @@ model Organization {
   notifications  Notification[]
   accounts       Account[]
   invites        Invite[]
+  hrKey          HrKey?
+  hrEvents       HrEvent[]
 }
 
 /// Where people work. Employee.location holds the id. Each company sets its own on the Settings page.
@@ -92,6 +94,7 @@ model Employee {
   createdAt    DateTime     @default(now())
 
   grants             Grant[]
+  hrKeysMade         HrKey[]
   devices            Device[]
   ticketsOpened      Ticket[]       @relation("TicketRequester")
   ticketsAssigned    Ticket[]       @relation("TicketAssignee")
@@ -149,6 +152,34 @@ model Invite {
   createdBy   Employee     @relation("InviteFrom", fields: [orgId, createdById], references: [orgId, id])
 
   @@unique([orgId, employeeId])
+}
+
+/// The key a company's HR system uses. One per company; only its hash is stored.
+model HrKey {
+  orgId       String       @unique @default("")
+  org         Organization @relation(fields: [orgId], references: [id])
+  id          String       @id @default(cuid())
+  keyHash     String       @unique
+  createdById String
+  createdAt   DateTime     @default(now())
+  createdBy   Employee     @relation(fields: [orgId, createdById], references: [orgId, id])
+}
+
+/// Every change the HR system sent, by the id HR gave it. The same id is never carried out twice.
+model HrEvent {
+  orgId     String       @default("")
+  org       Organization @relation(fields: [orgId], references: [id])
+  id        String       @id @default(cuid())
+  eventId   String
+  bodyHash  String // the same id with different content is refused
+  event     String // e.g. "employee.left"
+  email     String // who it's about
+  status    String // STARTED | DONE | REFUSED
+  detail    String?
+  createdAt DateTime     @default(now())
+
+  @@unique([orgId, eventId])
+  @@index([orgId, createdAt])
 }
 
 // ---------------------------------------------------------------- Apps and access
@@ -299,7 +330,7 @@ model AuditLog {
   actorId   String // who it was done for / by
   action    String // tool name or event, e.g. "request_access"
   input     String // JSON
-  outcome   String // SUCCESS | DENIED_BY_POLICY | PENDING_APPROVAL | APPROVED | DENIED | ERROR
+  outcome   String // SUCCESS | DENIED_BY_POLICY | PENDING_APPROVAL | APPROVED | DENIED | ERROR | STARTED
   detail    String?
   createdAt DateTime     @default(now())
   actor     Employee     @relation(fields: [orgId, actorId], references: [orgId, id])

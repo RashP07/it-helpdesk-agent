@@ -111,23 +111,24 @@ export function ticketsDecidedBy(user: CurrentUser, take = 20) {
 
 /** Approve (it goes to IT) or deny (it closes, with a reason). Only the ticket's approver can. */
 export async function decideTicket(actor: CurrentUser, ticketId: string, decision: "APPROVE" | "DENY", note?: string): Promise<TicketResult> {
-  const result = await decideStep(actor, ticketId, decision, note?.trim());
+  return recorded(actor, decision === "APPROVE" ? "approve_ticket" : "deny_ticket", ticketId, note, (tx) => decideStep(tx, actor, ticketId, decision, note?.trim()));
+}
+
+/** Runs one step and writes its audit row together, or neither. Then tells the requester. */
+async function recorded(actor: CurrentUser, action: string, ticketId: string, note: string | undefined, step: (tx: OrgTx) => Promise<Outcome>): Promise<TicketResult> {
   const db = dbFor(actor.org.id);
-  await db.auditLog.create({
-    data: {
-      actorId: actor.id,
-      action: decision === "APPROVE" ? "approve_ticket" : "deny_ticket",
-      input: JSON.stringify({ ticketId, ...(note ? { note } : {}) }),
-      outcome: result.outcome,
-      detail: result.message,
-    },
+  const result = await db.$transaction(async (tx) => {
+    const r = await step(tx);
+    await tx.auditLog.create({
+      data: { actorId: actor.id, action, input: JSON.stringify({ ticketId, ...(note ? { note } : {}) }), outcome: r.outcome, detail: r.message },
+    });
+    return r;
   });
   if (result.tell) await notify(db, result.tell.id, result.tell.text);
   return { ok: result.outcome !== "DENIED_BY_POLICY", message: result.message };
 }
 
-async function decideStep(actor: CurrentUser, ticketId: string, decision: "APPROVE" | "DENY", note: string | undefined): Promise<Outcome> {
-  const db = dbFor(actor.org.id);
+async function decideStep(db: OrgTx, actor: CurrentUser, ticketId: string, decision: "APPROVE" | "DENY", note: string | undefined): Promise<Outcome> {
   const t = await db.ticket.findUnique({ where: { id: ticketId }, include: { requester: true } });
   if (!t) return refuse("That ticket doesn't exist.");
   if (t.requesterId === actor.id) return refuse("You can't decide your own request.");
@@ -188,22 +189,11 @@ const AUDIT_NAME: Record<TicketAction, string> = { START: "start_ticket", DONE: 
 
 /** Move a ticket along. Never throws for a rule violation: it returns { ok: false, message }. */
 export async function workTicket(actor: CurrentUser, ticketId: string, action: TicketAction, note?: string): Promise<TicketResult> {
-  const result = await work(actor, ticketId, action, note?.trim());
-  const db = dbFor(actor.org.id);
-  await db.auditLog.create({
-    data: {
-      actorId: actor.id,
-      action: AUDIT_NAME[action],
-      input: JSON.stringify({ ticketId, ...(note ? { note } : {}) }),
-      outcome: result.outcome,
-      detail: result.message,
-    },
-  });
-  if (result.tell) await notify(db, result.tell.id, result.tell.text);
-  return { ok: result.outcome !== "DENIED_BY_POLICY", message: result.message };
+  return recorded(actor, AUDIT_NAME[action], ticketId, note, (tx) => work(tx, actor, ticketId, action, note?.trim()));
 }
 
 async function work(
+  db: OrgTx,
   actor: CurrentUser,
   ticketId: string,
   action: TicketAction,
@@ -211,7 +201,6 @@ async function work(
 ): Promise<Outcome> {
   if (!canOpenPage(actor, "tickets")) return refuse("Only IT admins can work on tickets.");
 
-  const db = dbFor(actor.org.id);
   const t = await db.ticket.findUnique({ where: { id: ticketId }, include: { installApp: true, requester: true } });
   if (!t) return refuse("That ticket doesn't exist.");
   if (t.status === "AWAITING_APPROVAL") return refuse(`Ticket #${t.number} is still waiting for the manager.`);
@@ -219,8 +208,8 @@ async function work(
   const who = t.requester.name;
   const app = t.installApp?.name;
   // Only change it if it's still as we read it: two people may click at the same moment.
-  const change = async (data: { status: string; resolvedAt?: Date; closedAs?: string; closeNote?: string }, c: OrgTx = db) =>
-    (await c.ticket.updateMany({ where: { id: t.id, status: t.status }, data: { ...data, assigneeId: actor.id } })).count === 1;
+  const change = async (data: { status: string; resolvedAt?: Date; closedAs?: string; closeNote?: string }) =>
+    (await db.ticket.updateMany({ where: { id: t.id, status: t.status }, data: { ...data, assigneeId: actor.id } })).count === 1;
   const tooLate = () => refuse(`Someone else changed ticket #${t.number} a moment ago. Refresh to see it.`);
 
   if (action === "START") {
@@ -251,12 +240,8 @@ async function work(
   const isRequest = !!(t.installAppId || t.approverId);
   const closed = { status: "CLOSED", resolvedAt: new Date(), closedAs: isRequest ? "DENIED_BY_IT" : "NOT_DONE", closeNote: note };
   // Saying no to an install also takes back the access that came with it, so the person can ask again later.
-  const ok = await db.$transaction(async (tx) => {
-    if (!(await change(closed, tx))) return false;
-    if (t.installAppId) await tx.grant.deleteMany({ where: { employeeId: t.requesterId, appId: t.installAppId } });
-    return true;
-  });
-  if (!ok) return tooLate();
+  if (!(await change(closed))) return tooLate();
+  if (t.installAppId) await db.grant.deleteMany({ where: { employeeId: t.requesterId, appId: t.installAppId } });
   if (app) return {
     outcome: "DENIED",
     message: `Denied: ${app} won't be installed for ${who}, and their access is removed. Ticket #${t.number} is closed.`,

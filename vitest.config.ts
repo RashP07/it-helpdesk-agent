@@ -14,7 +14,7 @@ export default defineConfig({
     globalSetup: ["tests/global-setup.ts"],
     // A separate database, rebuilt and re-seeded before each run. Never the dev database.
     // LLM_MODEL is a placeholder name: tests never call a real model (there is no key here).
-    env: { DATABASE_URL: "file:./test.db", AUTH_SECRET: "test-secret-test-secret-test-secret-123", LLM_MODEL: "test/cheap-model" },
+    env: { DATABASE_URL: `file:./${process.env.TEST_DB ?? "test.db"}`, AUTH_SECRET: "test-secret-test-secret-test-secret-123", LLM_MODEL: "test/cheap-model" },
     fileParallelism: false,
   },
 });

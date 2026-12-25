@@ -21,6 +21,7 @@ import { allCompaniesDb, dbFor, type OrgDb } from "@/lib/db";
 import { searchDocs, toBytes } from "@/lib/docs/search";
 import { applyJoin, applyLeave, applyMove, hrSync, planLeave, planMove } from "@/lib/jml";
 import { checkChatLimit } from "@/lib/rate-limit";
+import { makeHrKey } from "@/lib/settings";
 import { decideTicket, openTicket, ticketsDecidedBy, ticketsFinished, ticketsToApprove, ticketsToDo, workTicket } from "@/lib/tickets";
 
 // Two companies in one database: Acme (the attacker here) and Globex (the victim). See prisma/seed-globex.ts:
@@ -276,7 +277,7 @@ describe("the agent's tools", () => {
 
   it("an app only the other company has doesn't exist", async () => {
     const r = await runTool("request_access", { app: "Globex Vault", reason: "Renewal contracts" }, { user: priya });
-    expect(r).toMatchObject({ outcome: "ERROR", message: expect.stringContaining('No app called "Globex Vault"') });
+    expect(r).toMatchObject({ outcome: "ERROR", message: expect.stringContaining('No app is called exactly "Globex Vault", so nothing was requested. Use list_apps') });
   });
 
   it("a manager's waiting list is their own company's", async () => {
@@ -306,18 +307,13 @@ describe("signing in, HR events and limits", () => {
   });
 
   it("an HR event for Acme can't touch Globex's people", async () => {
-    process.env.HR_WEBHOOK_SECRET = "isolation-secret";
-    const send = async (body: object) => (await POST(new Request("http://x/api/hr-webhook", { method: "POST", headers: { authorization: "Bearer isolation-secret" }, body: JSON.stringify(body) }))).status;
-    try {
-      expect(await send({ event: "employee.left", email: globexPriya.email })).toBe(404);
-      expect(await send({ event: "employee.moved", email: globexPriya.email, title: "Mine" })).toBe(404);
-      expect(await send({ event: "employee.moved", email: priya.email, managerEmail: elena.email })).toBe(404);
-      process.env.HR_WEBHOOK_ORG = "no-such-company";
-      expect(await send({ event: "employee.left", email: priya.email, dryRun: true })).toBe(503);
-    } finally {
-      delete process.env.HR_WEBHOOK_SECRET;
-      delete process.env.HR_WEBHOOK_ORG;
-    }
+    const { key } = await makeHrKey(meera);
+    const send = async (body: object) => (await POST(new Request("http://x/api/hr-webhook", { method: "POST", headers: { authorization: `Bearer ${key}` }, body: JSON.stringify({ eventId: randomUUID(), ...body }) }))).status;
+    expect(await send({ event: "employee.left", email: globexPriya.email })).toBe(404);
+    expect(await send({ event: "employee.moved", email: globexPriya.email, title: "Mine" })).toBe(404);
+    expect(await send({ event: "employee.moved", email: priya.email, managerEmail: elena.email })).toBe(404);
+    // An event id Globex already used is still free at Acme, and tells Acme nothing about it.
+    expect(await send({ eventId: "globex-hr-1", event: "employee.left", email: "nobody@acme.test" })).toBe(404);
     expect((await applyLeave(hrSync(meera.org), { employeeId: globexPriya.id })).ok).toBe(false);
   });
 

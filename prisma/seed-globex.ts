@@ -24,6 +24,8 @@ export async function wipe(orgId: string) {
   await db.app.deleteMany();
   await db.account.deleteMany();
   await db.invite.deleteMany();
+  await db.hrEvent.deleteMany();
+  await db.hrKey.deleteMany();
   await db.employee.updateMany({ data: { managerId: null } });
   await db.employee.deleteMany();
   await db.department.deleteMany();
@@ -70,6 +72,10 @@ export async function seedGlobex() {
   await db.employee.update({ where: { id: "glx_001" }, data: { orgAdmin: true } });
   await db.account.create({ data: { employeeId: "glx_001", issuer: "local-test", subject: "nora.olsen@globex.test", email: "nora.olsen@globex.test" } });
   await db.invite.create({ data: { employeeId: "glx_002", tokenHash: "seeded-no-link", createdById: "glx_001", expiresAt: day("2027-12-31") } });
+
+  // An HR connection nobody can use (its key was never kept), and one event it sent.
+  await db.hrKey.create({ data: { keyHash: "seeded-no-key", createdById: "glx_001" } });
+  await db.hrEvent.create({ data: { eventId: "globex-hr-1", bodyHash: "seeded", event: "employee.joined", email: "priya.sharma@globex.test", status: "DONE", createdAt: day("2026-12-01") } });
 
   await db.grant.createMany({ data: PEOPLE.map((p) => ({ employeeId: p.id, appId: "slack", source: "SEED" })) });
   await db.grant.createMany({ data: ["glx_003", "glx_004"].map((employeeId) => ({ employeeId, appId: "salesforce", source: "SEED" })) });

@@ -21,6 +21,7 @@ const OUTCOME_TONE = {
   DENIED_BY_POLICY: "danger",
   DENIED: "danger",
   ERROR: "danger",
+  STARTED: "warning",
 } as const;
 
 async function AuditContent() {
@@ -52,7 +53,7 @@ async function AuditContent() {
             <TableCell className="mono text-caption">{l.action}</TableCell>
             <TableCell>
               <Badge tone={OUTCOME_TONE[l.outcome as keyof typeof OUTCOME_TONE] ?? "neutral"}>
-                {l.outcome.replaceAll("_", " ").toLowerCase()}
+                {l.outcome === "STARTED" ? "not finished" : l.outcome.replaceAll("_", " ").toLowerCase()}
               </Badge>
             </TableCell>
             <TableCell truncate className="min-w-40 text-small text-ink-2">{l.detail ?? ""}</TableCell>

@@ -7,6 +7,7 @@ import { findApprover } from "./helpers";
 
 export const createTicket = defineTool({
   name: "create_ticket",
+  changes: true,
   description: "Open an IT support ticket for the signed-in employee, for something the agent can't do itself. A PROBLEM goes straight to IT. A REQUEST for something new goes to their manager first, and to IT once approved. For apps on the list_apps list use request_access instead.",
   input: z.object({
     type: z.enum(["PROBLEM", "REQUEST"]).describe(
@@ -56,6 +57,7 @@ export const listMyTickets = defineTool({
 
 export const requestMfaReset = defineTool({
   name: "request_mfa_reset",
+  changes: true,
   description:
     "The employee lost their phone or can't use their authenticator. MFA is never reset automatically: this opens an urgent ticket so IT can verify the person's identity first.",
   input: z.object({ reason: z.string().min(3).max(500) }),
