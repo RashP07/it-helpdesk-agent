@@ -1,7 +1,7 @@
 // Seeds two fictional companies: "Acme Corp" (100 people, @acme.test) and, from seed-globex.ts, a small
 // second one that shows and tests that companies are kept apart.
 // Deterministic: the same data every run, so demos and evals are repeatable.
-// Run with: pnpm db:seed                (it wipes and refills every table, for every company)
+// Run with: pnpm db:seed                (it wipes and refills both demo companies)
 //           npx tsx prisma/seed.ts --globex-only  (only refills Globex; Acme is left as it is)
 
 import "dotenv/config"; // first: the database client reads DATABASE_URL as soon as it loads
@@ -106,14 +106,16 @@ const addYears = (d: Date, y: number) => new Date(d.getFullYear() + y, d.getMont
 async function main() {
   if (process.argv.includes("--globex-only")) return seedGlobex();
 
-  // Every company, not only the ones seeded here. Help articles stay: they cost money to import.
-  for (const { id } of await allCompaniesDb.organization.findMany()) await wipe(id);
+  // Only the two demo companies: one you made yourself on the sign-up page is left alone.
+  // Help articles stay: they cost money to import.
   await allCompaniesDb.organization.upsert({ where: { id: "acme" }, create: { id: "acme", name: "Acme Corp" }, update: { name: "Acme Corp" } });
+  await wipe("acme");
   await seedAcme();
   await seedGlobex();
 }
 
 async function seedAcme() {
+  await db.office.createMany({ data: [{ id: "BANGALORE", name: "Bangalore" }, { id: "LONDON", name: "London" }, { id: "NEW_YORK", name: "New York" }] });
   await db.department.createMany({ data: DEPARTMENTS.map(({ id, name }) => ({ id, name })) });
 
   // Apps and their department policies.
@@ -180,7 +182,7 @@ async function seedAcme() {
   }
 
   // Insert managers first (no managerId), then set managers.
-  await db.employee.createMany({ data: rows.map((r) => ({ ...r, managerId: null })) });
+  await db.employee.createMany({ data: rows.map((r) => ({ ...r, managerId: null, orgAdmin: r.id === ids.meera })) });
   for (const r of rows.filter((r) => r.managerId)) {
     await db.employee.update({ where: { id: r.id }, data: { managerId: r.managerId } });
   }

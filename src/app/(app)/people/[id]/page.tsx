@@ -4,12 +4,13 @@ import { notFound } from "next/navigation";
 import { Badge, Callout, Card, KeyValue, KeyValueItem } from "@/components";
 import { dbFor, type OrgDb } from "@/lib/db";
 import { requirePage } from "@/lib/auth/current-user";
-import type { Location, Role } from "@/lib/domain";
+import type { Role } from "@/lib/domain";
 import { Loading, NoAccess, PageShell } from "../../page-shell";
-import { LOCATION_LABEL, RoleBadge, TEXT_LINK } from "../../people";
+import { RoleBadge, TEXT_LINK } from "../../people";
 import { formOptions } from "../options";
 import { MoveForm } from "../move-form";
 import { LeaveButton } from "../leave-button";
+import { SignInCard, type SignInState } from "../sign-in-card";
 
 type Props = { params: Promise<{ id: string }> };
 
@@ -36,11 +37,17 @@ async function PersonContent({ params }: Props) {
       grants: { include: { app: true }, orderBy: { app: { name: "asc" } } },
       approvalsRequested: { where: { status: "PENDING" }, include: { app: true, approver: true } },
       devices: true,
+      account: true,
+      invite: true,
       roleHistory: { orderBy: { effectiveAt: "desc" }, take: 20, include: { changedBy: { select: { name: true } } } },
     },
   });
   if (!p) notFound();
   const self = p.id === user.id;
+  const office = await db.office.findFirst({ where: { id: p.location } });
+  const signIn: SignInState = p.account
+    ? { kind: "connected", email: p.account.email, via: p.account.issuer.includes("google") ? "Google" : p.account.issuer.includes("microsoft") ? "Microsoft" : "a test account" }
+    : p.invite && p.invite.expiresAt > new Date() ? { kind: "invited", until: p.invite.expiresAt.toISOString().slice(0, 10) } : { kind: "none" };
   const options = p.active && !self ? await formOptions(user) : null;
 
   return (
@@ -48,13 +55,14 @@ async function PersonContent({ params }: Props) {
       <div className="-mt-4 flex flex-wrap items-center gap-2 text-ink-2">
         <span>{p.title}</span>·<span>{p.department.name}</span>
         <RoleBadge role={p.role as Role} />
+        {p.orgAdmin && <Badge tone="live">Company admin</Badge>}
         {!p.active && <Badge tone="danger">Left</Badge>}
       </div>
 
       <Card>
         <KeyValue>
           <KeyValueItem label="Email" mono>{p.email}</KeyValueItem>
-          <KeyValueItem label="Location">{LOCATION_LABEL[p.location as keyof typeof LOCATION_LABEL] ?? p.location}</KeyValueItem>
+          <KeyValueItem label="Location">{office?.name ?? p.location}</KeyValueItem>
           <KeyValueItem label="Manager">
             {p.manager ? <Link className={TEXT_LINK} href={`/people/${p.manager.id}`}>{p.manager.name}</Link> : "No manager"}
           </KeyValueItem>
@@ -73,6 +81,13 @@ async function PersonContent({ params }: Props) {
         </KeyValue>
       </Card>
 
+      {p.active && !self && (
+        <section className="flex flex-col gap-3">
+          <h2 className="font-heading">Sign-in</h2>
+          <SignInCard employeeId={p.id} name={p.name} state={signIn} canReset={user.orgAdmin} />
+        </section>
+      )}
+
       <History db={db} rows={p.roleHistory} />
 
       {!p.active ? (
@@ -85,7 +100,7 @@ async function PersonContent({ params }: Props) {
             <h2 className="font-heading">Change job</h2>
             <p className="m-0 text-small text-ink-2">New title, role, department or manager. Promote someone to manager to give them a team and the Approvals page.</p>
             <MoveForm
-              person={{ id: p.id, name: p.name, title: p.title, role: p.role as Role, departmentId: p.departmentId, managerId: p.managerId, location: p.location as Location, reportIds: p.reports.map((r) => r.id) }}
+              person={{ id: p.id, name: p.name, title: p.title, role: p.role as Role, departmentId: p.departmentId, managerId: p.managerId, location: p.location, reportIds: p.reports.map((r) => r.id) }}
               options={options!}
             />
           </section>
@@ -113,13 +128,14 @@ const ROLE_NAME: Record<string, string> = { EMPLOYEE: "Employee", MANAGER: "Mana
 async function History({ db, rows }: { db: OrgDb; rows: HistoryRow[] }) {
   if (!rows.length) return null;
   const ids = [...new Set(rows.flatMap((r) => [r.oldManagerId, r.newManagerId]).filter(Boolean))] as string[];
-  const [people, depts] = await Promise.all([
+  const [people, depts, offices] = await Promise.all([
     db.employee.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }),
     db.department.findMany(),
+    db.office.findMany(),
   ]);
   const person = (id: string | null) => (id ? people.find((p) => p.id === id)?.name ?? "someone" : "no manager");
   const dept = (id: string | null) => depts.find((d) => d.id === id)?.name ?? id ?? "";
-  const loc = (l: string | null) => (l ? LOCATION_LABEL[l as keyof typeof LOCATION_LABEL] ?? l : "");
+  const loc = (l: string | null) => (l ? offices.find((o) => o.id === l)?.name ?? l : "");
 
   function lines(r: HistoryRow) {
     if (r.event === "JOINED") return [`Joined as ${r.newTitle} (${ROLE_NAME[r.newRole ?? ""] ?? r.newRole}) in ${dept(r.newDepartmentId)}, ${loc(r.newLocation)}`];

@@ -4,8 +4,9 @@ import { dbFor } from "@/lib/db";
 
 export async function formOptions(user: CurrentUser) {
   const db = dbFor(user.org.id);
-  const [departments, people] = await Promise.all([
+  const [departments, offices, people] = await Promise.all([
     db.department.findMany({ orderBy: { name: "asc" } }),
+    db.office.findMany({ orderBy: { name: "asc" } }),
     db.employee.findMany({
       where: { active: true },
       orderBy: { name: "asc" },
@@ -14,6 +15,7 @@ export async function formOptions(user: CurrentUser) {
   ]);
   return {
     departments: departments.map((d) => ({ id: d.id, name: d.name })),
+    offices: offices.map((o) => ({ value: o.id, label: o.name })),
     people,
   };
 }

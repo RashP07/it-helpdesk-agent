@@ -13,7 +13,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { dbFor } from "@/lib/db";
-import { DEMO_ORG_ID, LOCATIONS, ROLES } from "@/lib/domain";
+import { DEMO_ORG_ID, ROLES } from "@/lib/domain";
 import { applyJoin, applyLeave, applyMove, hrSync, planJoin, planLeave, planMove } from "@/lib/jml";
 
 const email = z.string().trim().toLowerCase().email().max(200);
@@ -21,14 +21,14 @@ const Event = z.discriminatedUnion("event", [
   z.object({
     event: z.literal("employee.joined"),
     name: z.string().max(100), email, title: z.string().max(100), role: z.enum(ROLES).default("EMPLOYEE"),
-    department: z.string().max(20), managerEmail: email.nullable().optional(), location: z.enum(LOCATIONS),
+    department: z.string().max(20), managerEmail: email.nullable().optional(), location: z.string().max(40),
     dryRun: z.boolean().optional(),
   }),
   z.object({
     // A promotion, transfer or location move: send only what changed.
     event: z.enum(["employee.role_changed", "employee.moved"]),
     email, title: z.string().max(100).optional(), role: z.enum(ROLES).optional(), department: z.string().max(20).optional(),
-    managerEmail: email.nullable().optional(), location: z.enum(LOCATIONS).optional(),
+    managerEmail: email.nullable().optional(), location: z.string().max(40).optional(),
     newReportEmails: z.array(email).max(60).optional(),
     dryRun: z.boolean().optional(),
   }),

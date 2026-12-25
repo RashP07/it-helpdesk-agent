@@ -10,6 +10,8 @@ export type CurrentUser = {
   email: string;
   title: string;
   role: Role;
+  /** Runs the company's account: Settings, invites, and who else is a company admin. Not a kind of IT admin. */
+  orgAdmin: boolean;
   location: string;
   department: { id: string; name: string };
   manager: { id: string; name: string } | null;
@@ -32,6 +34,7 @@ export async function loadUser(where: { id: string } | { orgId: string; email: s
     email: e.email,
     title: e.title,
     role: e.role as Role,
+    orgAdmin: e.orgAdmin,
     location: e.location,
     department: { id: e.department.id, name: e.department.name },
     manager: e.manager,

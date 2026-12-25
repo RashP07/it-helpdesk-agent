@@ -28,7 +28,7 @@ Severity: **High** = blocks a real use or deploy · **Medium** = wrong result pe
 | 19 | Low | Audit | Rejected HR joiner events, and JML changes that fail mid-way, leave no audit row. | `jml.ts` |
 | 20 | Low | Dates | Warranty end dates show one day early on an Indian-time machine (stored at local midnight, printed in UTC). | `prisma/seed.ts`, `tools/devices.ts` |
 | 21 | Low | Dates | Request and approval dates use the server's time zone (UTC on Vercel); audit and history times are UTC but not labelled. | `approvals/`, `requests/`, `audit/`, `people/[id]/` pages |
-| 22 | Low | Login | Sign-in errors are never shown, and people who have left are still listed as demo users (clicking one just reloads). | `src/app/login/page.tsx` |
+| 22 | ~~Low~~ ✅ | Login | Sign-in errors were never shown, and people who had left were still listed as demo users. **Fixed:** each problem says what to do, and leavers aren't listed. | `src/app/login/page.tsx` |
 | 23 | Low | People | `/people?q=a&q=b` crashes the page. | `people/page.tsx` |
 | 24 | ~~Low~~ ✅ | Chat | One malformed stream line shows a raw parser error and drops the rest of the answer. **Fixed** (same code as #3–5): a damaged line is skipped. | `chat-panel.tsx` |
 | 25 | Low | Search | Changing `EMBEDDING_MODEL` without re-running `pnpm docs:ingest` makes every search return nothing, with no warning. | `src/lib/docs/search.ts` |
@@ -60,7 +60,7 @@ Severity: **High** = blocks a real use or deploy · **Medium** = wrong result pe
 - **Stage 10:** 300 employees across 5 departments and 3 locations, location-specific docs, `escalate_to_human`, approval escalation after 48 hours, admin dashboard.
 - **Stage 13:** the live link (needs #1), and publishing the post.
 - **Model routing:** built but off until `LLM_MODEL_STRONG` is set.
-- **Real sign-in:** anyone can sign in as anyone, including the IT admin. Fine for a demo; it needs SSO before real use.
+- **Email:** the app can't send any yet, so an admin copies an invite link and sends it.
 - **Untested:** the HR webhook against a live secret, and outage handling against a real outage.
 
 ## Checked and found correct

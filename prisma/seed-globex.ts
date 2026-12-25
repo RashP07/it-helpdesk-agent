@@ -8,7 +8,7 @@ import { allCompaniesDb, dbFor } from "../src/lib/db";
 const ID = "globex";
 const day = (s: string) => new Date(`${s}T09:00:00Z`);
 
-/** Empties one company, in dependency order. Its help articles stay. */
+/** Empties one company, in dependency order. Its help articles stay, and so does the company itself. */
 export async function wipe(orgId: string) {
   const db = dbFor(orgId);
   await db.notification.deleteMany();
@@ -22,9 +22,12 @@ export async function wipe(orgId: string) {
   await db.device.deleteMany();
   await db.appDepartment.deleteMany();
   await db.app.deleteMany();
+  await db.account.deleteMany();
+  await db.invite.deleteMany();
   await db.employee.updateMany({ data: { managerId: null } });
   await db.employee.deleteMany();
   await db.department.deleteMany();
+  await db.office.deleteMany();
 }
 
 const PEOPLE = [
@@ -52,6 +55,7 @@ export async function seedGlobex() {
   await wipe(ID);
   const db = dbFor(ID);
 
+  await db.office.createMany({ data: [{ id: "LONDON", name: "London" }, { id: "GLX_OSLO", name: "Oslo" }] });
   await db.department.createMany({ data: [{ id: "ENG", name: "Engineering" }, { id: "SALES", name: "Sales" }, { id: "IT", name: "IT" }] });
   for (const { depts, ...app } of APPS) {
     await db.app.create({ data: app });
@@ -61,6 +65,11 @@ export async function seedGlobex() {
   const email = (name: string) => `${name.toLowerCase().replace(" ", ".")}@globex.test`;
   await db.employee.createMany({ data: PEOPLE.map((p) => ({ ...p, managerId: null, email: email(p.name), location: "LONDON" })) });
   for (const p of PEOPLE) if (p.managerId) await db.employee.update({ where: { id: p.id }, data: { managerId: p.managerId } });
+
+  // Nora runs Globex's account. She signs in with a test account; Sam has an invite nobody can use (its link was never kept).
+  await db.employee.update({ where: { id: "glx_001" }, data: { orgAdmin: true } });
+  await db.account.create({ data: { employeeId: "glx_001", issuer: "local-test", subject: "nora.olsen@globex.test", email: "nora.olsen@globex.test" } });
+  await db.invite.create({ data: { employeeId: "glx_002", tokenHash: "seeded-no-link", createdById: "glx_001", expiresAt: day("2027-12-31") } });
 
   await db.grant.createMany({ data: PEOPLE.map((p) => ({ employeeId: p.id, appId: "slack", source: "SEED" })) });
   await db.grant.createMany({ data: ["glx_003", "glx_004"].map((employeeId) => ({ employeeId, appId: "salesforce", source: "SEED" })) });

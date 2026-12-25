@@ -38,9 +38,17 @@ Every row belongs to a company (`orgId`). App code reaches the database only thr
 
 The company comes from the signed-in person's own record. A person, ticket or request from another company is "not found", the same answer as for an id that doesn't exist. Behind that, every link between two tables includes the company, so the database refuses a link across companies. `allCompaniesDb` has no limit; lint allows it only for sign-in.
 
-This is one lock in code. A second one inside the database (Postgres row-level security) comes with the move to Postgres. **Until then, don't put real customer data in.** The offices are still a fixed list in `src/lib/domain.ts`, the same for every company.
+This is one lock in code. A second one inside the database (Postgres row-level security) comes with the move to Postgres. **Until then, don't put real customer data in.**
 
 Adding a table: give it `orgId`, relations that include it, and a row in `prisma/seed-globex.ts`. `tests/isolation.test.ts` finds it in the schema and tests it.
+
+## Signing in
+
+- **Accounts:** people sign in with Google or Microsoft ([how to connect them](SIGN-IN.md)). `src/lib/auth/oidc.ts` proves which account it is; `accounts.ts` decides what that account may do. An account is matched by the provider's permanent id, never by email.
+- **Getting in:** only through an invite link, or by creating a company. A link works once, for 7 days, for one email, and only its hash is stored. An IT admin or company admin makes it on the person's page and sends it themselves, because the app can't send email yet.
+- **Company admin:** a separate flag (`orgAdmin`), not a role. It opens Settings (apps and rules, departments, offices, admins). IT admins can't invite, change or offboard a company admin.
+- **Ending it:** resetting a sign-in or offboarding someone deletes their account link, which ends their open sessions on the next click.
+- **Demo people and test accounts** exist only in `pnpm dev`. A built app refuses them, and refuses sessions made with them.
 
 ## Chat with the agent in the terminal
 
@@ -65,7 +73,7 @@ Every call goes through `src/lib/agent/run-tool.ts` (check input → check role 
 ## Evals: does the agent still behave?
 
 ```bash
-pnpm eval                 # 69 conversations against the real model (~4 min, ~$0.01)
+pnpm eval                 # 71 conversations against the real model (~4 min, ~$0.01)
 pnpm eval --repeat 3      # run each 3 times: models vary, this finds flaky cases
 pnpm eval --only docs     # just one category or case
 ```

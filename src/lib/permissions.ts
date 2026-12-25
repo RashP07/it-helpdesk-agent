@@ -4,24 +4,28 @@ import type { Risk, Role } from "./domain";
 
 // ---------------------------------------------------------------- Pages (Stage 3)
 
-export type PageId = "chat" | "requests" | "approvals" | "tickets" | "people" | "audit";
+export type PageId = "chat" | "requests" | "approvals" | "tickets" | "people" | "audit" | "settings";
 
-export const PAGES: Record<PageId, { label: string; href: string; roles: readonly Role[] }> = {
+/** What decides someone's pages: their role, and whether they're also a company admin. */
+export type Viewer = { role: Role; orgAdmin: boolean };
+
+export const PAGES: Record<PageId, { label: string; href: string; roles: readonly Role[]; orgAdmins?: true }> = {
   chat: { label: "Chat", href: "/chat", roles: ["EMPLOYEE", "MANAGER", "IT_ADMIN"] },
   requests: { label: "My requests", href: "/requests", roles: ["EMPLOYEE", "MANAGER", "IT_ADMIN"] },
   approvals: { label: "Approvals", href: "/approvals", roles: ["MANAGER", "IT_ADMIN"] },
   tickets: { label: "Tickets", href: "/tickets", roles: ["IT_ADMIN"] },
-  people: { label: "People", href: "/people", roles: ["IT_ADMIN"] },
-  audit: { label: "Audit log", href: "/audit", roles: ["IT_ADMIN"] },
+  people: { label: "People", href: "/people", roles: ["IT_ADMIN"], orgAdmins: true },
+  audit: { label: "Audit log", href: "/audit", roles: ["IT_ADMIN"], orgAdmins: true },
+  settings: { label: "Settings", href: "/settings", roles: [], orgAdmins: true },
 };
 
-export function canOpenPage(role: Role, page: PageId): boolean {
-  return PAGES[page].roles.includes(role);
+export function canOpenPage(who: Viewer, page: PageId): boolean {
+  return PAGES[page].roles.includes(who.role) || (who.orgAdmin && PAGES[page].orgAdmins === true);
 }
 
 /** Pages to show in this person's navigation. */
-export function pagesFor(role: Role): PageId[] {
-  return (Object.keys(PAGES) as PageId[]).filter((p) => canOpenPage(role, p));
+export function pagesFor(who: Viewer): PageId[] {
+  return (Object.keys(PAGES) as PageId[]).filter((p) => canOpenPage(who, p));
 }
 
 // ---------------------------------------------------------------- Tools (Stage 4)

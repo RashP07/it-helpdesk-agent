@@ -2,7 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   // Dev-only badge: keep it clear of the sidebar (bottom left).
-  devIndicators: { position: "bottom-right" },
+  devIndicators: process.env.DEMO_VIDEO ? false : { position: "bottom-right" },
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {

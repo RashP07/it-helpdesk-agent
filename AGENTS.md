@@ -68,6 +68,8 @@ when adding components. In server components, import icons from `@phosphor-icons
 - The LLM proposes; code decides. Every permission check lives in `src/lib/permissions.ts`,
   never in a prompt.
 - Identity comes from the signed-in session, never from what the user types in chat.
+- Who may come in is decided in `src/lib/auth/accounts.ts`: match accounts by issuer + subject, never by email alone.
+  Anything for demos or testing goes behind `demoSignInOn()`, which a built app can't turn on.
 - Companies are kept apart in `src/lib/db.ts`. App code uses `dbFor(user.org.id)`, never `allCompaniesDb`
   (lint refuses it). A new table needs `orgId`, relations that include it, and a row in
   `prisma/seed-globex.ts`; `tests/isolation.test.ts` then tests it by itself.

@@ -1,0 +1,27 @@
+"use client";
+
+import { useActionState, useState } from "react";
+import { Button, Callout, Field, Input } from "@/components";
+import { startCompany, type CompanyForm as State } from "@/lib/auth/actions";
+
+export function CompanyForm({ email, name }: { email: string; name: string }) {
+  const [state, action, pending] = useActionState<State, FormData>(startCompany, { errors: {} });
+  // Kept here so a mistake in one field doesn't empty the others.
+  const [v, setV] = useState({ company: "", name, title: "", office: "" });
+  const field = (key: keyof typeof v, label: string, placeholder: string, autoComplete = "off") => (
+    <Field label={label} error={v[key].trim().length < 2 ? state.errors[key] : undefined}>
+      <Input name={key} value={v[key]} onChange={(e) => setV({ ...v, [key]: e.target.value })} placeholder={placeholder} autoComplete={autoComplete} maxLength={80} />
+    </Field>
+  );
+  return (
+    <form action={action} noValidate className="flex flex-col gap-4">
+      {state.message && <Callout tone="danger" title="That didn't work">{state.message}</Callout>}
+      {field("company", "Company name", "Northwind Ltd", "organization")}
+      {field("name", "Your full name", "Asha Rao", "name")}
+      {field("title", "Your job title", "Head of IT", "organization-title")}
+      {field("office", "Main office", "Mumbai")}
+      <p className="m-0 text-small text-ink-2">You&apos;ll sign in as {email}, as company admin and IT admin.</p>
+      <Button type="submit" variant="primary" disabled={pending}>Create company</Button>
+    </form>
+  );
+}

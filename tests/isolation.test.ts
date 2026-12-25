@@ -117,7 +117,7 @@ describe.each(OWNED)("Acme's database client and Globex's $name", ({ name }) => 
     const same = { ...key };
     expect(((await t().updateMany({ where: only, data: same })) as { count: number }).count).toBe(0);
     expect(((await t().deleteMany({ where: only })) as { count: number }).count).toBe(0);
-    if (typeof victim.id !== "string" || name === "App" || name === "Department") return;
+    if (typeof victim.id !== "string" || name === "App" || name === "Department" || name === "Office") return;
     await expect(async () => t().update({ where: { id: victim.id }, data: { id: victim.id } })).rejects.toThrow();
     await expect(async () => t().delete({ where: { id: victim.id } })).rejects.toThrow();
   });

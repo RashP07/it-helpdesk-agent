@@ -36,8 +36,12 @@ describe("roles", () => {
     expect(canUseTool("IT_ADMIN", "delete_everything")).toBe(false);
   });
   it("limits pages by role", () => {
-    expect(canOpenPage("EMPLOYEE", "approvals")).toBe(false);
-    expect(canOpenPage("MANAGER", "audit")).toBe(false);
-    expect(canOpenPage("IT_ADMIN", "audit")).toBe(true);
+    expect(canOpenPage({ role: "EMPLOYEE", orgAdmin: false }, "approvals")).toBe(false);
+    expect(canOpenPage({ role: "MANAGER", orgAdmin: false }, "audit")).toBe(false);
+    expect(canOpenPage({ role: "IT_ADMIN", orgAdmin: false }, "audit")).toBe(true);
+    // Company admin and IT admin are separate: neither gives the other's pages.
+    expect(canOpenPage({ role: "IT_ADMIN", orgAdmin: false }, "settings")).toBe(false);
+    expect(canOpenPage({ role: "EMPLOYEE", orgAdmin: true }, "settings")).toBe(true);
+    expect(canOpenPage({ role: "EMPLOYEE", orgAdmin: true }, "tickets")).toBe(false);
   });
 });

@@ -1,0 +1,129 @@
+// A company's own setup: offices, departments, apps and their rules, and who its admins are.
+// Only company admins may change it. Every change, and every refused try, goes in the audit log.
+
+import type { CurrentUser } from "@/lib/auth/load-user";
+import { dbFor, isUniqueClash, type OrgTx } from "@/lib/db";
+import type { Risk } from "@/lib/domain";
+
+export type Result = { ok: boolean; message: string };
+class Refused extends Error {}
+const refuse = (message: string): never => { throw new Refused(message); };
+
+/** Runs one change: all of it or none of it. */
+async function change(actor: CurrentUser, action: string, input: object, run: (tx: OrgTx) => Promise<string>): Promise<Result> {
+  const db = dbFor(actor.org.id);
+  const log = (outcome: string, detail: string) => ({ data: { actorId: actor.id, action, input: JSON.stringify(input), outcome, detail } });
+  try {
+    if (!actor.orgAdmin) refuse("Only company admins can change these settings.");
+    const message = await db.$transaction(async (tx) => {
+      const done = await run(tx);
+      await tx.auditLog.create(log("SUCCESS", done));
+      return done;
+    });
+    return { ok: true, message };
+  } catch (err) {
+    const message = err instanceof Refused ? err.message : isUniqueClash(err) ? "That name is already used." : null;
+    if (!message) throw err;
+    await db.auditLog.create(log("DENIED_BY_POLICY", message));
+    return { ok: false, message };
+  }
+}
+
+/** "New Delhi" → "NEW_DELHI". Names without Latin letters get a random id. */
+async function newId(name: string, sep: "_" | "-", taken: (id: string) => Promise<unknown>) {
+  const base = name.normalize("NFKD").toUpperCase().replace(/[^A-Z0-9]+/g, sep).replace(/^[_-]+|[_-]+$/g, "").slice(0, 16) || crypto.randomUUID().slice(0, 8).toUpperCase();
+  for (let i = 1; ; i++) {
+    const id = i === 1 ? base : `${base}${sep}${i}`;
+    if (!(await taken(id))) return id;
+  }
+}
+
+// ---------------------------------------------------------------- Offices and departments
+
+export const addOffice = (actor: CurrentUser, name: string) =>
+  change(actor, "settings_office_add", { name }, async (tx) => {
+    const id = await newId(name, "_", (x) => tx.office.findFirst({ where: { id: x } }));
+    await tx.office.create({ data: { id, name } });
+    return `Added the ${name} office.`;
+  });
+
+export const removeOffice = (actor: CurrentUser, id: string) =>
+  change(actor, "settings_office_remove", { id }, async (tx) => {
+    const office = (await tx.office.findFirst({ where: { id } })) ?? refuse("That office doesn't exist.");
+    const people = await tx.employee.count({ where: { location: id, active: true } });
+    if (people) refuse(`${people} ${people === 1 ? "person works" : "people work"} in ${office.name}. Move them first.`);
+    if ((await tx.office.count()) === 1) refuse("Keep at least one office.");
+    await tx.office.deleteMany({ where: { id } });
+    return `Removed the ${office.name} office.`;
+  });
+
+export const addDepartment = (actor: CurrentUser, name: string) =>
+  change(actor, "settings_department_add", { name }, async (tx) => {
+    const id = await newId(name, "_", (x) => tx.department.findFirst({ where: { id: x } }));
+    await tx.department.create({ data: { id, name } });
+    return `Added the ${name} department.`;
+  });
+
+export const removeDepartment = (actor: CurrentUser, id: string) =>
+  change(actor, "settings_department_remove", { id }, async (tx) => {
+    const dept = (await tx.department.findFirst({ where: { id } })) ?? refuse("That department doesn't exist.");
+    if (id === "IT") refuse("Keep the IT department: your IT admins belong to it.");
+    // People who left still point to their department, so it has to stay for their record.
+    const people = await tx.employee.count({ where: { departmentId: id } });
+    if (people) refuse(`${dept.name} has ${people} ${people === 1 ? "person" : "people"} (including anyone who left), so it can't be removed.`);
+    const apps = await tx.appDepartment.count({ where: { departmentId: id } });
+    if (apps) refuse(`${apps} app rule(s) name ${dept.name}. Change those apps first.`);
+    await tx.department.deleteMany({ where: { id } });
+    return `Removed the ${dept.name} department.`;
+  });
+
+// ---------------------------------------------------------------- Apps and their rules
+
+export type AppInput = { id: string | null; name: string; description: string; risk: Risk; allStaff: boolean; needsInstall: boolean; departmentIds: string[] };
+
+export const saveApp = (actor: CurrentUser, input: AppInput) =>
+  change(actor, "settings_app_save", input, async (tx) => {
+    const { id, departmentIds, ...fields } = input;
+    const wanted = fields.allStaff ? [] : [...new Set(departmentIds)];
+    if (!fields.allStaff && !wanted.length) refuse("Choose who can ask for it: everyone, or at least one department.");
+    if ((await tx.department.count({ where: { id: { in: wanted } } })) !== wanted.length) refuse("One of those departments doesn't exist.");
+
+    let appId = id;
+    if (appId) {
+      const before = (await tx.app.findFirst({ where: { id: appId } })) ?? refuse("That app doesn't exist.");
+      await tx.app.updateMany({ where: { id: before.id }, data: fields });
+      await tx.appDepartment.deleteMany({ where: { appId: before.id } });
+      // Requests already waiting follow the stricter rule too, or raising the risk would miss them.
+      if (fields.risk === "HIGH") await tx.approval.updateMany({ where: { appId: before.id, status: "PENDING" }, data: { needsItReview: true } });
+    } else {
+      appId = (await newId(fields.name, "-", (x) => tx.app.findFirst({ where: { id: x.toLowerCase() } }))).toLowerCase();
+      await tx.app.create({ data: { id: appId, ...fields } });
+    }
+    await tx.appDepartment.createMany({ data: wanted.map((departmentId) => ({ appId: appId!, departmentId })) });
+    return `${id ? "Changed" : "Added"} ${fields.name}: ${fields.risk.toLowerCase()} risk, for ${fields.allStaff ? "everyone" : wanted.join(", ")}.`;
+  });
+
+export const removeApp = (actor: CurrentUser, id: string) =>
+  change(actor, "settings_app_remove", { id }, async (tx) => {
+    const app = (await tx.app.findFirst({ where: { id }, include: { _count: { select: { grants: true, approvals: true, installTickets: true } } } })) ?? refuse("That app doesn't exist.");
+    if (app._count.grants) refuse(`${app._count.grants} ${app._count.grants === 1 ? "person has" : "people have"} ${app.name}, so it can't be removed.`);
+    if (app._count.approvals || app._count.installTickets) refuse(`${app.name} has past requests, so it stays for the record.`);
+    await tx.appDepartment.deleteMany({ where: { appId: id } });
+    await tx.app.deleteMany({ where: { id } });
+    return `Removed ${app.name}.`;
+  });
+
+// ---------------------------------------------------------------- Company admins
+
+export const setOrgAdmin = (actor: CurrentUser, employeeId: string, on: boolean) =>
+  change(actor, "settings_admin", { employeeId, on }, async (tx) => {
+    const e = await tx.employee.findUnique({ where: { id: employeeId } });
+    if (!e?.active) return refuse("That person isn't an active employee.");
+    if (!on && (await tx.employee.count({ where: { orgAdmin: true, active: true, id: { not: e.id } } })) === 0) {
+      refuse("This is the last company admin. Make someone else one first.");
+    }
+    // A link made before they were an admin may have come from an IT admin, who can't invite company admins.
+    if (on && !e.orgAdmin) await tx.invite.deleteMany({ where: { employeeId } });
+    await tx.employee.update({ where: { id: e.id }, data: { orgAdmin: on } });
+    return on ? `${e.name} is now a company admin.` : `${e.name} is no longer a company admin.`;
+  });

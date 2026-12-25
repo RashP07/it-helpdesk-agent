@@ -13,10 +13,10 @@ export async function Sidebar() {
   // Unread updates (request decisions, installs, job changes) show on My requests; work waiting for IT shows on Tickets.
   const [unread, todo] = await Promise.all([
     dbFor(user.org.id).notification.count({ where: { employeeId: user.id, readAt: null } }),
-    canOpenPage(user.role, "tickets") ? ticketsToDoCount(user) : 0,
+    canOpenPage(user, "tickets") ? ticketsToDoCount(user) : 0,
   ]);
   const counts: Partial<Record<PageId, number>> = { requests: unread, tickets: todo };
-  const items = pagesFor(user.role).map((id) => ({ id, label: PAGES[id].label, href: PAGES[id].href, count: counts[id] ?? 0 }));
+  const items = pagesFor(user).map((id) => ({ id, label: PAGES[id].label, href: PAGES[id].href, count: counts[id] ?? 0 }));
 
   return (
     <div className="flex h-full flex-col gap-4 p-3">

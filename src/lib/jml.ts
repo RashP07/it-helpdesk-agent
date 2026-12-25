@@ -10,7 +10,7 @@
 import { randomUUID } from "node:crypto";
 import { dbFor, type OrgTx } from "@/lib/db";
 import type { CurrentUser } from "@/lib/auth/load-user";
-import { LOCATIONS, ROLES, type Location, type Risk, type Role } from "@/lib/domain";
+import { ROLES, type Risk, type Role } from "@/lib/domain";
 import { decideAccess } from "@/lib/permissions";
 import { openInstall, openTicket } from "@/lib/tickets";
 
@@ -30,8 +30,9 @@ type History = {
 };
 
 type Op =
-  | { t: "create"; data: { id: string; name: string; email: string; title: string; role: Role; location: Location; departmentId: string; managerId: string | null } }
-  | { t: "update"; id: string; data: { title?: string; role?: Role; departmentId?: string; managerId?: string | null; location?: Location; active?: boolean } }
+  | { t: "create"; data: { id: string; name: string; email: string; title: string; role: Role; location: string; departmentId: string; managerId: string | null } }
+  | { t: "update"; id: string; data: { title?: string; role?: Role; departmentId?: string; managerId?: string | null; location?: string; active?: boolean; orgAdmin?: boolean } }
+  | { t: "endSignIn"; employeeId: string }
   | { t: "setManager"; id: string; managerId: string | null }
   | { t: "grant"; employeeId: string; appId: string }
   | { t: "revoke"; employeeId: string; appId: string }
@@ -52,8 +53,8 @@ const APPROVER_ROLES: Role[] = ["MANAGER", "IT_ADMIN"];
 
 // ---------------------------------------------------------------- Inputs
 
-export type JoinInput = { name: string; email: string; title: string; role: Role; departmentId: string; managerId: string | null; location: Location };
-export type MoveInput = { employeeId: string; title: string; role: Role; departmentId: string; managerId: string | null; location?: Location; newReportIds?: string[] };
+export type JoinInput = { name: string; email: string; title: string; role: Role; departmentId: string; managerId: string | null; location: string };
+export type MoveInput = { employeeId: string; title: string; role: Role; departmentId: string; managerId: string | null; location?: string; newReportIds?: string[] };
 export type LeaveInput = { employeeId: string };
 
 // ---------------------------------------------------------------- Shared helpers
@@ -125,10 +126,15 @@ async function itAdminCount(c: OrgTx, excluding: string) {
 }
 
 function requireAdmin(actor: Actor) {
-  return isHr(actor) || actor.role === "IT_ADMIN" ? null : "Only IT admins can change who works here.";
+  return isHr(actor) || actor.role === "IT_ADMIN" || actor.orgAdmin ? null : "Only IT admins and company admins can change who works here.";
 }
 
-const LOCATION_LABEL: Record<Location, string> = { BANGALORE: "Bangalore", LONDON: "London", NEW_YORK: "New York" };
+/** An IT admin can't demote or remove the people who run the company's account. */
+function protectOrgAdmin(actor: Actor, e: { orgAdmin: boolean; name: string }) {
+  return e.orgAdmin && !isHr(actor) && !actor.orgAdmin ? `${e.name} is a company admin. Only another company admin can do this.` : null;
+}
+
+const officeName = async (c: OrgTx, id: string) => (await c.office.findFirst({ where: { id } }))?.name ?? null;
 
 /** Collects notifications, one message per person (several lines join into one). */
 class Notes {
@@ -160,7 +166,8 @@ export async function planJoin(c: OrgTx, actor: Actor, input: JoinInput): Promis
   else if (await c.employee.findFirst({ where: { email } })) errors.push("Someone already has that email.");
   if (title.length < 2) errors.push("Enter a job title.");
   if (!ROLES.includes(input.role)) errors.push("Choose a role.");
-  if (!LOCATIONS.includes(input.location)) errors.push("Choose a location.");
+  const office = await officeName(c, input.location);
+  if (!office) errors.push("Choose a location.");
   const dept = await c.department.findFirst({ where: { id: input.departmentId } });
   if (!dept) errors.push("Choose a department.");
   if (input.role === "IT_ADMIN" && input.departmentId !== "IT") errors.push("Only people in IT can be IT admins.");
@@ -174,18 +181,19 @@ export async function planJoin(c: OrgTx, actor: Actor, input: JoinInput): Promis
 
   const starter = birthright(await apps(c), input.departmentId);
   for (const a of starter) ops.push({ t: "grant", employeeId: id, appId: a.id });
-  changes.push(`Give starter apps: ${starter.map((a) => a.name).join(", ")}`);
+  const starterNames = starter.map((a) => a.name).join(", ");
+  if (starterNames) changes.push(`Give starter apps: ${starterNames}`);
   ops.push({
     t: "ticket", category: "HARDWARE", priority: "HIGH",
     title: `New joiner: prepare a laptop for ${name}`,
-    description: `${name} joins ${dept!.name} as ${title} (${LOCATION_LABEL[input.location]}). Prepare and ship a laptop and set up their accounts.`,
+    description: `${name} joins ${dept!.name} as ${title} (${office}). Prepare and ship a laptop and set up their accounts.`,
     requesterId: personId(actor) ?? id,
   });
   changes.push("Open a ticket for IT to prepare a laptop");
   if (input.role !== "EMPLOYEE") changes.push(`They can open the Approvals page as ${ROLE_LABEL[input.role]}`);
   ops.push({ t: "history", data: { employeeId: id, event: "JOINED", newTitle: title, newRole: input.role, newDepartmentId: input.departmentId, newManagerId: input.managerId, newLocation: input.location } });
   const notes = new Notes();
-  notes.add(id, `Welcome to ${actor.org.name}! You start as ${title} in ${dept!.name}. Your starter apps are ready: ${starter.map((a) => a.name).join(", ")}.`);
+  notes.add(id, `Welcome to ${actor.org.name}! You start as ${title} in ${dept!.name}.${starterNames ? ` Your starter apps are ready: ${starterNames}.` : ""}`);
   notes.add(input.managerId, `${name} joins your team as ${title}. IT is preparing their laptop.`);
   ops.push(...notes.ops());
   changes.push(`Notify ${notes.size === 1 ? name : `${name} and their manager`}`);
@@ -212,6 +220,8 @@ export async function planMove(c: OrgTx, actor: Actor, input: MoveInput): Promis
   });
   if (!e || !e.active) return { errors: ["This person isn't an active employee."], changes, ops };
   if (e.id === actor.id) return { errors: ["You can't change your own job. Ask another IT admin."], changes, ops };
+  const protectedError = protectOrgAdmin(actor, e);
+  if (protectedError) return { errors: [protectedError], changes, ops };
 
   const title = input.title.trim();
   const newReportIds = [...new Set(input.newReportIds ?? [])];
@@ -220,8 +230,9 @@ export async function planMove(c: OrgTx, actor: Actor, input: MoveInput): Promis
   const dept = await c.department.findFirst({ where: { id: input.departmentId } });
   if (!dept) errors.push("Choose a department.");
   if (input.role === "IT_ADMIN" && input.departmentId !== "IT") errors.push("Only people in IT can be IT admins.");
-  const location = input.location ?? (e.location as Location);
-  if (!LOCATIONS.includes(location)) errors.push("Choose a location.");
+  const location = input.location ?? e.location;
+  const office = await officeName(c, location);
+  if (!office && location !== e.location) errors.push("Choose a location.");
   if (e.role === "IT_ADMIN" && input.role !== "IT_ADMIN" && (await itAdminCount(c, e.id)) === 0) errors.push("This is the last IT admin; make someone else an IT admin first.");
   const managerError = await checkManager(c, input.managerId, e.id, newReportIds);
   if (managerError) errors.push(managerError);
@@ -253,7 +264,7 @@ export async function planMove(c: OrgTx, actor: Actor, input: MoveInput): Promis
     if (input.managerId) told.push(`Your manager is now ${await nameOf(c, input.managerId)}.`);
     notes.add(input.managerId, `${e.name} now reports to you.`);
   }
-  if (location !== e.location) { data.location = location; changes.push(`Location: ${LOCATION_LABEL[e.location as Location] ?? e.location} → ${LOCATION_LABEL[location]}`); told.push(`Your location is now ${LOCATION_LABEL[location]}.`); }
+  if (location !== e.location) { data.location = location; changes.push(`Location: ${(await officeName(c, e.location)) ?? e.location} → ${office}`); told.push(`Your location is now ${office}.`); }
   if (title !== e.title && !told.length) told.push(`Your title is now ${title}.`);
   if (Object.keys(data).length) {
     ops.push({ t: "update", id: e.id, data });
@@ -400,9 +411,15 @@ export async function planLeave(c: OrgTx, actor: Actor, input: LeaveInput): Prom
   });
   if (!e || !e.active) return { errors: ["This person has already left."], changes, ops };
   if (e.id === actor.id) return { errors: ["You can't offboard yourself. Ask another IT admin."], changes, ops };
+  const protectedError = protectOrgAdmin(actor, e);
+  if (protectedError) return { errors: [protectedError], changes, ops };
+  if (e.orgAdmin && (await c.employee.count({ where: { orgAdmin: true, active: true, id: { not: e.id } } })) === 0) {
+    return { errors: ["This is the last company admin; make someone else one on the Settings page first."], changes, ops };
+  }
   if (e.role === "IT_ADMIN" && (await itAdminCount(c, e.id)) === 0) return { errors: ["This is the last IT admin; make someone else an IT admin first."], changes, ops };
 
-  ops.push({ t: "update", id: e.id, data: { active: false } });
+  ops.push({ t: "update", id: e.id, data: { active: false, orgAdmin: false } });
+  ops.push({ t: "endSignIn", employeeId: e.id });
   ops.push({ t: "history", data: { employeeId: e.id, event: "LEFT", oldTitle: e.title, oldRole: e.role, oldDepartmentId: e.departmentId, oldManagerId: e.managerId, oldLocation: e.location } });
   changes.push(`Sign ${e.name} out everywhere and block sign-in`);
   const notes = new Notes();
@@ -497,6 +514,10 @@ async function run(tx: OrgTx, actor: Actor, ops: Op[]) {
         break;
       case "update":
         await tx.employee.update({ where: { id: op.id }, data: op.data });
+        break;
+      case "endSignIn":
+        await tx.account.deleteMany({ where: { employeeId: op.employeeId } });
+        await tx.invite.deleteMany({ where: { employeeId: op.employeeId } });
         break;
       case "setManager":
         await tx.employee.update({ where: { id: op.id }, data: { managerId: op.managerId } });

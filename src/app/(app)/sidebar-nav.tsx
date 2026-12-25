@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ChatCircleDotsIcon, CheckSquareOffsetIcon, ListMagnifyingGlassIcon, TicketIcon, TrayIcon, UsersThreeIcon } from "@phosphor-icons/react";
+import { ChatCircleDotsIcon, CheckSquareOffsetIcon, GearIcon, ListMagnifyingGlassIcon, TicketIcon, TrayIcon, UsersThreeIcon } from "@phosphor-icons/react";
 import { NavGroup, NavItem } from "@/components";
 import type { PageId } from "@/lib/permissions";
 
@@ -13,6 +13,7 @@ const ICONS: Record<PageId, React.ReactNode> = {
   tickets: <TicketIcon />,
   people: <UsersThreeIcon />,
   audit: <ListMagnifyingGlassIcon />,
+  settings: <GearIcon />,
 };
 
 export function SidebarNav({ items }: { items: { id: PageId; label: string; href: string; count?: number }[] }) {

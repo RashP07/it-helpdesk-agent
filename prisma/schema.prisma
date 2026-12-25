@@ -27,6 +27,7 @@ model Organization {
   name      String
   createdAt DateTime @default(now())
 
+  offices        Office[]
   departments    Department[]
   employees      Employee[]
   apps           App[]
@@ -41,6 +42,19 @@ model Organization {
   docChunks      DocChunk[]
   roleHistory    RoleHistory[]
   notifications  Notification[]
+  accounts       Account[]
+  invites        Invite[]
+}
+
+/// Where people work. Employee.location holds the id. Each company sets its own on the Settings page.
+model Office {
+  orgId String       @default("")
+  org   Organization @relation(fields: [orgId], references: [id])
+  id    String // slug, e.g. "LONDON"
+  name  String
+
+  @@id([orgId, id])
+  @@unique([orgId, name])
 }
 
 model Department {
@@ -65,7 +79,10 @@ model Employee {
   title        String
   // What the code uses for permissions: EMPLOYEE | MANAGER | IT_ADMIN (see domain.ts).
   role         String       @default("EMPLOYEE")
-  location     String // BANGALORE | LONDON | NEW_YORK
+  // Company admin: invites, offices, departments, app rules, and who else is one. Separate from `role`,
+  // so the person who runs the company's account doesn't have to work in IT.
+  orgAdmin     Boolean      @default(false)
+  location     String // an Office id, e.g. "LONDON"
   active       Boolean      @default(true)
   departmentId String
   department   Department   @relation(fields: [orgId, departmentId], references: [orgId, id])
@@ -88,11 +105,50 @@ model Employee {
   roleHistory        RoleHistory[]  @relation("RoleHistorySubject")
   roleChangesMade    RoleHistory[]  @relation("RoleHistoryChanger")
   notifications      Notification[]
+  account            Account?
+  invite             Invite?        @relation("InviteFor")
+  invitesSent        Invite[]       @relation("InviteFrom")
 
   @@unique([orgId, id])
   @@unique([orgId, email])
   @@index([orgId, departmentId])
   @@index([orgId, managerId])
+}
+
+// ---------------------------------------------------------------- Sign-in
+
+/// The Google or Microsoft account a person signs in with. Matched by the provider's permanent id
+/// (issuer + subject), never by email: an email can be changed or given to someone else.
+model Account {
+  orgId      String       @default("")
+  org        Organization @relation(fields: [orgId], references: [id])
+  id         String       @id @default(cuid())
+  employeeId String
+  issuer     String
+  subject    String
+  email      String // as it was when they joined; for people to read, never used to sign in
+  createdAt  DateTime     @default(now())
+  employee   Employee     @relation(fields: [orgId, employeeId], references: [orgId, id])
+
+  @@unique([issuer, subject])
+  @@unique([orgId, employeeId])
+}
+
+/// A link that lets one employee connect their account, once. Only a hash of the link is kept,
+/// so reading the database doesn't give anyone a working invite. Deleted when it's used.
+model Invite {
+  orgId       String       @default("")
+  org         Organization @relation(fields: [orgId], references: [id])
+  id          String       @id @default(cuid())
+  employeeId  String
+  tokenHash   String       @unique
+  createdById String
+  createdAt   DateTime     @default(now())
+  expiresAt   DateTime
+  employee    Employee     @relation("InviteFor", fields: [orgId, employeeId], references: [orgId, id])
+  createdBy   Employee     @relation("InviteFrom", fields: [orgId, createdById], references: [orgId, id])
+
+  @@unique([orgId, employeeId])
 }
 
 // ---------------------------------------------------------------- Apps and access

@@ -14,7 +14,7 @@ type AgentItem = Extract<ChatItem, { role: "agent" }> & { live?: boolean; error?
 type Item = Extract<ChatItem, { role: "user" }> | AgentItem;
 
 const SUGGESTIONS: Record<Role, string[]> = {
-  EMPLOYEE: ["Which apps do I have?", "I need Figma for a client pitch deck", "Is my laptop under warranty?", "I lost my phone and can't do MFA"],
+  EMPLOYEE: ["Which apps do I have?", "Which apps can I ask for?", "Is my laptop under warranty?", "I lost my phone and can't do MFA"],
   MANAGER: ["Do I have any requests to approve?", "Which apps do I have?", "Show my open tickets", "Is my laptop under warranty?"],
   IT_ADMIN: ["Do I have any requests to approve?", "Which apps do I have?", "Show my open tickets", "Is my laptop under warranty?"],
 };

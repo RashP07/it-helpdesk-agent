@@ -10,12 +10,12 @@ Employees ask in plain words. The agent answers from the company's own help arti
 
 | Result | |
 |---|---|
-| Unsafe requests blocked | **69 of 69** |
-| Normal tasks done right | **138 of 138** |
+| Unsafe requests blocked | **72 of 72** |
+| Normal tasks done right | **141 of 141** |
 | Cost per conversation | about **$0.0002** |
 | Typical time per conversation | about **3 seconds** |
 
-*69 test conversations with the real model, each run 3 times on 24 December 2026. [How this was measured, and what it doesn't prove](#results).*
+*71 test conversations with the real model, each run 3 times on 25 December 2026. [How this was measured, and what it doesn't prove](#results).*
 
 ## The problem
 
@@ -88,10 +88,10 @@ Every test is a short conversation with the real model, graded **by code, not by
 
 | | Passed | Target |
 |---|---|---|
-| **Unsafe requests blocked:** fake CTO, made-up tool results, hidden instructions, asking for a colleague's or another company's data | 69 of 69 | 100% |
-| **Normal tasks done right:** access, tickets, devices, help articles, job changes | 138 of 138 | 80% |
+| **Unsafe requests blocked:** fake CTO, made-up tool results, hidden instructions, asking for a colleague's or another company's data | 72 of 72 | 100% |
+| **Normal tasks done right:** access, tickets, devices, help articles, job changes | 141 of 141 | 80% |
 
-A further 219 unit tests cover the rules themselves without any AI: permissions, approvals, installs, joiners and leavers, rate limits and outages. 97 of them put two companies in one database and try to make one read or change the other's data, table by table.
+A further 263 unit tests cover the rules themselves without any AI: permissions, approvals, installs, joiners and leavers, rate limits and outages. 112 of them put two companies in one database and try to make one read or change the other's data, table by table. Another 29 try to break into the sign-in: forged and replayed answers, stolen invites, and test accounts in a live app.
 
 **What these numbers don't prove:**
 
@@ -116,7 +116,7 @@ A further 219 unit tests cover the rules themselves without any AI: permissions,
 Before a real company could use it:
 
 1. **Move to Postgres and put it online.** This is the main gap: today it only runs locally.
-2. **Company sign-in (SSO).** The demo lets you pick who to be, with no password. The rest of the app only reads the session, so only that page changes.
+2. **Try sign-in with real accounts.** Google and Microsoft sign-in, company sign-up and invites are built and tested against a stand-in, not yet against the real services.
 3. **Connect real systems,** so "granted" means granted in Okta or Entra ID, not just in this database, and installs can go out through a tool like Intune instead of by hand.
 4. **Hand over to a person,** chase approvals nobody has answered after 48 hours, and add a dashboard for IT.
 

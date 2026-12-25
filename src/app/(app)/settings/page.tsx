@@ -1,0 +1,69 @@
+import { Suspense } from "react";
+import { requirePage } from "@/lib/auth/current-user";
+import { dbFor } from "@/lib/db";
+import type { Risk } from "@/lib/domain";
+import { Loading, NoAccess, PageShell } from "../page-shell";
+import { Admins, Apps, NameList } from "./forms";
+
+export default function SettingsPage() {
+  return (
+    <PageShell title="Settings">
+      <Suspense fallback={<Loading />}>
+        <Content />
+      </Suspense>
+    </PageShell>
+  );
+}
+
+const count = (n: number) => (n === 1 ? "1 person" : `${n} people`);
+
+async function Content() {
+  const { user, allowed } = await requirePage("settings");
+  if (!allowed) return <NoAccess page="Settings" role={user.role} />;
+
+  const db = dbFor(user.org.id);
+  const [people, offices, departments, apps] = await Promise.all([
+    db.employee.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true, title: true, orgAdmin: true, location: true, departmentId: true } }),
+    db.office.findMany({ orderBy: { name: "asc" } }),
+    db.department.findMany({ orderBy: { name: "asc" } }),
+    db.app.findMany({ include: { departments: true }, orderBy: { name: "asc" } }),
+  ]);
+  const depts = departments.map((d) => ({ id: d.id, name: d.name, note: count(people.filter((p) => p.departmentId === d.id).length) }));
+
+  return (
+    <>
+      <p className="m-0 text-ink-2">How {user.org.name} is set up. Only company admins see this page, and every change goes in the audit log.</p>
+      <Section title="Apps and rules" lead="Which apps people can ask for, and who has to say yes.">
+        <Apps
+          departments={depts}
+          apps={apps.map((a) => ({ id: a.id, name: a.name, description: a.description, risk: a.risk as Risk, allStaff: a.allStaff, needsInstall: a.needsInstall, departmentIds: a.departments.map((d) => d.departmentId) }))}
+        />
+      </Section>
+      <Section title="Departments" lead="App rules can be limited to a department.">
+        <NameList kind="department" items={depts} />
+      </Section>
+      <Section title="Offices" lead="Where people work.">
+        <NameList kind="office" items={offices.map((o) => ({ id: o.id, name: o.name, note: count(people.filter((p) => p.location === o.id).length) }))} />
+      </Section>
+      <Section title="Company admins" lead="They can change this page and invite people. It's separate from being an IT admin.">
+        <Admins
+          me={user.id}
+          admins={people.filter((p) => p.orgAdmin).map((p) => ({ id: p.id, name: p.name, note: p.title }))}
+          others={people.filter((p) => !p.orgAdmin).map((p) => ({ value: p.id, label: p.name, meta: p.title }))}
+        />
+      </Section>
+    </>
+  );
+}
+
+function Section({ title, lead, children }: { title: string; lead: string; children: React.ReactNode }) {
+  return (
+    <section className="flex flex-col gap-3">
+      <div className="flex flex-col gap-1">
+        <h2 className="m-0 text-h2 font-heading">{title}</h2>
+        <p className="m-0 text-small text-ink-2">{lead}</p>
+      </div>
+      {children}
+    </section>
+  );
+}

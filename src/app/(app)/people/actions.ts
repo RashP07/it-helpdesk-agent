@@ -3,8 +3,9 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { dbFor } from "@/lib/db";
+import { createInvite, resetSignIn } from "@/lib/auth/accounts";
 import { getCurrentUser } from "@/lib/auth/current-user";
-import { LOCATIONS, ROLES } from "@/lib/domain";
+import { ROLES } from "@/lib/domain";
 import { applyJoin, applyLeave, applyMove, planJoin, planLeave, planMove, type JmlResult } from "@/lib/jml";
 
 // Who is acting always comes from the session. The JML rules check again that they're an IT admin.
@@ -12,10 +13,10 @@ import { applyJoin, applyLeave, applyMove, planJoin, planLeave, planMove, type J
 const id = z.string().min(1).max(64);
 const Join = z.object({
   name: z.string().max(100), email: z.string().max(200), title: z.string().max(100),
-  role: z.enum(ROLES), departmentId: z.string().max(20), managerId: id.nullable(), location: z.enum(LOCATIONS),
+  role: z.enum(ROLES), departmentId: z.string().max(20), managerId: id.nullable(), location: z.string().max(40),
 });
 const Move = z.object({
-  employeeId: id, title: z.string().max(100), role: z.enum(ROLES), departmentId: z.string().max(20), location: z.enum(LOCATIONS),
+  employeeId: id, title: z.string().max(100), role: z.enum(ROLES), departmentId: z.string().max(20), location: z.string().max(40),
   managerId: id.nullable(), newReportIds: z.array(id).max(60).optional(),
 });
 const Leave = z.object({ employeeId: id });
@@ -79,4 +80,20 @@ export async function offboardEmployee(input: z.infer<typeof Leave>): Promise<Jm
   const p = Leave.safeParse(input);
   if (!p.success) return { ok: false, message: BAD_INPUT.errors[0], changes: [] };
   return done(await applyLeave(user, p.data));
+}
+
+export async function invitePerson(input: z.infer<typeof Leave>): Promise<{ ok: boolean; message: string; token?: string }> {
+  const user = await getCurrentUser();
+  if (!user) return { ok: false, message: SIGNED_OUT };
+  const p = Leave.safeParse(input);
+  if (!p.success) return { ok: false, message: BAD_INPUT.errors[0] };
+  return createInvite(user, p.data.employeeId);
+}
+
+export async function resetPersonSignIn(input: z.infer<typeof Leave>): Promise<{ ok: boolean; message: string }> {
+  const user = await getCurrentUser();
+  if (!user) return { ok: false, message: SIGNED_OUT };
+  const p = Leave.safeParse(input);
+  if (!p.success) return { ok: false, message: BAD_INPUT.errors[0] };
+  return resetSignIn(user, p.data.employeeId);
 }

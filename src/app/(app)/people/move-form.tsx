@@ -3,8 +3,7 @@
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button, CheckboxChoice, Field, Input, Select, toast } from "@/components";
-import { LOCATIONS, type Location, type Role } from "@/lib/domain";
-import { LOCATION_LABEL } from "../people";
+import type { Role } from "@/lib/domain";
 import { moveEmployee, previewMove, type Preview } from "./actions";
 import type { FormOptions } from "./options";
 import { PreviewBox } from "./preview";
@@ -16,7 +15,7 @@ export const ROLE_OPTIONS = [
   { value: "IT_ADMIN" as const, label: "IT admin", description: "IT department only" },
 ];
 
-type Person = { id: string; name: string; title: string; role: Role; departmentId: string; managerId: string | null; location: Location; reportIds: string[] };
+type Person = { id: string; name: string; title: string; role: Role; departmentId: string; managerId: string | null; location: string; reportIds: string[] };
 
 export function managerOptions(options: FormOptions, excludeId?: string) {
   return [
@@ -33,7 +32,7 @@ export function MoveForm({ person, options }: { person: Person; options: FormOpt
   const [role, setRole] = useState<Role>(person.role);
   const [departmentId, setDepartmentId] = useState(person.departmentId);
   const [managerId, setManagerId] = useState(person.managerId ?? NONE);
-  const [location, setLocation] = useState<Location>(person.location);
+  const [location, setLocation] = useState(person.location);
   const [newReportIds, setNewReportIds] = useState<string[]>([]);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [pending, start] = useTransition();
@@ -55,7 +54,7 @@ export function MoveForm({ person, options }: { person: Person; options: FormOpt
         <Select label="Role" value={role} onValueChange={edit(setRole)} groups={[{ options: ROLE_OPTIONS }]} />
         <Select label="Department" value={departmentId} onValueChange={edit(setDepartmentId)} groups={[{ options: options.departments.map((d) => ({ value: d.id, label: d.name })) }]} />
         <Select label="Manager" value={managerId} onValueChange={edit(setManagerId)} groups={[{ options: managerOptions(options, person.id) }]} showMeta />
-        <Select label="Location" value={location} onValueChange={edit(setLocation)} groups={[{ options: LOCATIONS.map((l) => ({ value: l, label: LOCATION_LABEL[l] })) }]} />
+        <Select label="Location" value={location} onValueChange={edit(setLocation)} groups={[{ options: options.offices }]} />
       </div>
 
       {role !== "EMPLOYEE" && candidates.length > 0 && (

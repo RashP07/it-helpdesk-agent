@@ -33,7 +33,7 @@ export const listApps = defineTool({
       );
       const install = installs.find((t) => t.installAppId === a.id);
       const status = d.kind === "ALREADY_HAS" ? (install ? `has access, but not installed yet: ${ticketStatus(install).text} (ticket #${install.number})` : "has access") : d.kind === "NOT_ELIGIBLE" ? "not available to your department" : `can request: ${RULE[a.risk]}`;
-      return { app: a.name, description: a.description, status };
+      return { app: a.name, description: a.description, status, use: a.needsInstall ? "installed by IT on the laptop" : "opens in the browser, nothing to install" };
     });
     return { outcome: "SUCCESS", message: `${rows.length} apps.`, data: rows };
   },

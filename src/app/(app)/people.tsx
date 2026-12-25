@@ -11,7 +11,5 @@ export function initials(name: string) {
   return name.split(" ").map((p) => p[0]).slice(0, 2).join("").toUpperCase();
 }
 
-export const LOCATION_LABEL: Record<string, string> = { BANGALORE: "Bangalore", LONDON: "London", NEW_YORK: "New York" };
-
 /** Text link style for server pages (Caret's linkClass lives in a client module). */
 export const TEXT_LINK = "text-ink underline decoration-line-strong underline-offset-2 hover:decoration-ink";

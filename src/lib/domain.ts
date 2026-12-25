@@ -7,9 +7,6 @@ export const DEMO_ORG_ID = "acme";
 export const ROLES = ["EMPLOYEE", "MANAGER", "IT_ADMIN"] as const;
 export type Role = (typeof ROLES)[number];
 
-export const LOCATIONS = ["BANGALORE", "LONDON", "NEW_YORK"] as const;
-export type Location = (typeof LOCATIONS)[number];
-
 /** LOW = auto-approve, MEDIUM = manager approves, HIGH = manager + IT admin approve. */
 export const RISK_LEVELS = ["LOW", "MEDIUM", "HIGH"] as const;
 export type Risk = (typeof RISK_LEVELS)[number];

@@ -1,6 +1,6 @@
 // Records the demo video and the README screenshots from the real app, with real AI calls (about $0.001).
 //
-//   pnpm build && pnpm demo:record
+//   pnpm demo:record      (stop `pnpm dev` first: demo sign-in needs a development server, and only one can run)
 //
 // Builds its own database (demo.db), starts the app on port 3100, and drives it in a hidden browser.
 // Needs Microsoft Edge or Chrome (set BROWSER_PATH if it isn't found). Waits for the AI are shortened
@@ -14,7 +14,7 @@ import path from "node:path";
 
 const PORT = 3100, DEBUG_PORT = 9333, BASE = `http://localhost:${PORT}`;
 const W = 1280, H = 720, BAR = 88;
-const env = { ...process.env, DATABASE_URL: "file:./demo.db" };
+const env = { ...process.env, DATABASE_URL: "file:./demo.db", DEMO_VIDEO: "1" };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const BROWSER = [
   process.env.BROWSER_PATH,
@@ -228,7 +228,7 @@ for (const c of ["npx prisma migrate deploy", "npx tsx prisma/seed.ts", "npx tsx
 mkdirSync("docs/images", { recursive: true });
 
 const profile = mkdtempSync(path.join(tmpdir(), "demo-browser-"));
-const app = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-p", String(PORT)], { env, stdio: "ignore" });
+const app = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "-p", String(PORT)], { env, stdio: "ignore" });
 const browser = spawn(BROWSER, ["--headless=new", `--remote-debugging-port=${DEBUG_PORT}`, `--user-data-dir=${profile}`, "--no-first-run", "--hide-scrollbars", "about:blank"], { stdio: "ignore" });
 let tab;
 try {

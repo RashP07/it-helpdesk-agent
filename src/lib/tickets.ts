@@ -209,7 +209,7 @@ async function work(
   action: TicketAction,
   note: string | undefined,
 ): Promise<Outcome> {
-  if (!canOpenPage(actor.role, "tickets")) return refuse("Only IT admins can work on tickets.");
+  if (!canOpenPage(actor, "tickets")) return refuse("Only IT admins can work on tickets.");
 
   const db = dbFor(actor.org.id);
   const t = await db.ticket.findUnique({ where: { id: ticketId }, include: { installApp: true, requester: true } });
