@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import OpenAI from "openai";
 import { ACME, db } from "./acme";
 import { loadUser } from "@/lib/auth/load-user";
-import { checkChatLimit } from "@/lib/rate-limit";
+import { checkChatLimit, totalLimit } from "@/lib/rate-limit";
 import { classify, failureMessage, LlmError } from "@/lib/llm";
 import { complexReason, pickModel } from "@/lib/agent/route-model";
 import type { ToolStep } from "@/lib/agent/agent";
@@ -55,7 +55,9 @@ describe("rate limit", () => {
     const id = await personWithMessages([]);
     const all = await db.message.count({ where: { role: "user", createdAt: { gte: ago(60) } } });
     process.env.RATE_LIMIT_TOTAL_PER_HOUR = String(Math.max(1, all));
-    await personWithMessages([ago(1)]);
+    // Connected accounts raise the limit, and other test files may have left some.
+    const more = Math.max(1, totalLimit(await db.account.count()) - all);
+    await personWithMessages(Array.from({ length: more }, () => ago(1)));
     const r = await checkChatLimit((await loadUser({ id }))!);
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.message).toMatch(/a lot of messages right now/);
