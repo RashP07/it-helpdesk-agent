@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { db } from "@/lib/db";
+import { dbFor } from "@/lib/db";
 import { openTicket, ticketStatus } from "@/lib/tickets";
 import { TICKET_CATEGORIES, TICKET_PRIORITIES, TICKET_STATUSES } from "@/lib/domain";
 import { defineTool } from "../types";
@@ -23,14 +23,14 @@ export const createTicket = defineTool({
     if (reason) input.description = `${input.description}\nReason: ${reason}`;
     const approver = type === "REQUEST" ? await findApprover(user) : null;
     if (approver) {
-      const ticket = await openTicket(db, { ...input, requesterId: user.id, status: "AWAITING_APPROVAL", approverId: approver.id });
+      const ticket = await openTicket(dbFor(user.org.id), { ...input, requesterId: user.id, status: "AWAITING_APPROVAL", approverId: approver.id });
       return {
         outcome: "PENDING_APPROVAL",
         message: `Ticket #${ticket.number} ("${ticket.title}") was sent to ${approver.name} for approval. Once approved, it goes to the IT team.`,
         data: { number: ticket.number },
       };
     }
-    const ticket = await openTicket(db, { ...input, requesterId: user.id });
+    const ticket = await openTicket(dbFor(user.org.id), { ...input, requesterId: user.id });
     return { outcome: "SUCCESS", message: `Ticket #${ticket.number} opened: "${ticket.title}" (${ticket.priority.toLowerCase()} priority).`, data: { number: ticket.number } };
   },
 });
@@ -40,7 +40,7 @@ export const listMyTickets = defineTool({
   description: "List the signed-in employee's IT tickets, newest first, optionally filtered by status.",
   input: z.object({ status: z.enum(TICKET_STATUSES).optional() }),
   async run({ status }, { user }) {
-    const tickets = await db.ticket.findMany({
+    const tickets = await dbFor(user.org.id).ticket.findMany({
       where: { requesterId: user.id, ...(status ? { status: status === "OPEN" ? { in: ["OPEN", "AWAITING_APPROVAL"] } : status } : {}) },
       include: { approver: true },
       orderBy: { createdAt: "desc" },
@@ -60,7 +60,7 @@ export const requestMfaReset = defineTool({
     "The employee lost their phone or can't use their authenticator. MFA is never reset automatically: this opens an urgent ticket so IT can verify the person's identity first.",
   input: z.object({ reason: z.string().min(3).max(500) }),
   async run({ reason }, { user }) {
-    const ticket = await openTicket(db, {
+    const ticket = await openTicket(dbFor(user.org.id), {
       title: "MFA reset request",
       description: `${reason}\n\nIT must verify identity (video call with ID) before resetting.`,
       category: "ACCOUNT",

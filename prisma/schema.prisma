@@ -14,31 +14,65 @@ datasource db {
   provider = "sqlite"
 }
 
+// Companies: every row belongs to one company (orgId), and every link between two rows includes
+// the company, so the database refuses a link from one company to another. App code never sets or
+// filters orgId by hand: dbFor(orgId) in src/lib/db.ts does it. The default is empty on purpose:
+// no company has that id, so a write that forgets its company is refused by the database.
+
 // ---------------------------------------------------------------- Company
 
+/// A customer. Two companies never see each other's rows.
+model Organization {
+  id        String   @id @default(cuid())
+  name      String
+  createdAt DateTime @default(now())
+
+  departments    Department[]
+  employees      Employee[]
+  apps           App[]
+  appDepartments AppDepartment[]
+  grants         Grant[]
+  approvals      Approval[]
+  devices        Device[]
+  tickets        Ticket[]
+  auditLogs      AuditLog[]
+  conversations  Conversation[]
+  messages       Message[]
+  docChunks      DocChunk[]
+  roleHistory    RoleHistory[]
+  notifications  Notification[]
+}
+
 model Department {
-  id        String     @id // short code, e.g. "ENG"
-  name      String     @unique
+  orgId     String          @default("")
+  org       Organization    @relation(fields: [orgId], references: [id])
+  id        String // short code, e.g. "ENG"
+  name      String
   employees Employee[]
   policies  AppDepartment[]
+
+  @@id([orgId, id])
+  @@unique([orgId, name])
 }
 
 model Employee {
-  id           String     @id @default(cuid())
-  email        String     @unique
+  orgId        String       @default("")
+  org          Organization @relation(fields: [orgId], references: [id])
+  id           String       @id @default(cuid())
+  email        String
   name         String
   // Label shown to people, e.g. "Senior Developer". Changes freely.
   title        String
   // What the code uses for permissions: EMPLOYEE | MANAGER | IT_ADMIN (see domain.ts).
-  role         String     @default("EMPLOYEE")
-  location     String     // BANGALORE | LONDON | NEW_YORK
-  active       Boolean    @default(true)
+  role         String       @default("EMPLOYEE")
+  location     String // BANGALORE | LONDON | NEW_YORK
+  active       Boolean      @default(true)
   departmentId String
-  department   Department @relation(fields: [departmentId], references: [id])
+  department   Department   @relation(fields: [orgId, departmentId], references: [orgId, id])
   managerId    String?
-  manager      Employee?  @relation("Reports", fields: [managerId], references: [id])
-  reports      Employee[] @relation("Reports")
-  createdAt    DateTime   @default(now())
+  manager      Employee?    @relation("Reports", fields: [orgId, managerId], references: [orgId, id], onDelete: Restrict)
+  reports      Employee[]   @relation("Reports")
+  createdAt    DateTime     @default(now())
 
   grants             Grant[]
   devices            Device[]
@@ -55,193 +89,227 @@ model Employee {
   roleChangesMade    RoleHistory[]  @relation("RoleHistoryChanger")
   notifications      Notification[]
 
-  @@index([departmentId])
-  @@index([managerId])
+  @@unique([orgId, id])
+  @@unique([orgId, email])
+  @@index([orgId, departmentId])
+  @@index([orgId, managerId])
 }
 
 // ---------------------------------------------------------------- Apps and access
 
 model App {
-  id          String          @id // slug, e.g. "figma"
-  name        String          @unique
-  description String
+  orgId          String          @default("")
+  org            Organization    @relation(fields: [orgId], references: [id])
+  id             String // slug, e.g. "figma"
+  name           String
+  description    String
   // LOW = auto-approve, MEDIUM = manager approves, HIGH = manager + IT admin approve.
-  risk        String
+  risk           String
   // Every department may request it (Slack, Zoom…). If false, see `departments`.
-  allStaff    Boolean         @default(false)
+  allStaff       Boolean         @default(false)
   // A program on the laptop, so IT installs it after access is approved (Figma). False = opens in the browser.
-  needsInstall Boolean        @default(false)
-  departments AppDepartment[]
-  grants      Grant[]
-  approvals   Approval[]
+  needsInstall   Boolean         @default(false)
+  departments    AppDepartment[]
+  grants         Grant[]
+  approvals      Approval[]
   installTickets Ticket[]
+
+  @@id([orgId, id])
+  @@unique([orgId, name])
 }
 
 /// Which departments are allowed to request an app (the access policy).
 model AppDepartment {
+  orgId        String       @default("")
+  org          Organization @relation(fields: [orgId], references: [id])
   appId        String
   departmentId String
-  app          App        @relation(fields: [appId], references: [id], onDelete: Cascade)
-  department   Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  app          App          @relation(fields: [orgId, appId], references: [orgId, id], onDelete: Cascade)
+  department   Department   @relation(fields: [orgId, departmentId], references: [orgId, id], onDelete: Cascade)
 
-  @@id([appId, departmentId])
+  @@id([orgId, appId, departmentId])
 }
 
 /// An employee currently has access to an app.
 model Grant {
-  id         String   @id @default(cuid())
+  orgId      String       @default("")
+  org        Organization @relation(fields: [orgId], references: [id])
+  id         String       @id @default(cuid())
   employeeId String
   appId      String
-  grantedAt  DateTime @default(now())
+  grantedAt  DateTime     @default(now())
   // AUTO_APPROVED | APPROVAL:<approvalId> | SEED
   source     String
-  employee   Employee @relation(fields: [employeeId], references: [id])
-  app        App      @relation(fields: [appId], references: [id])
+  employee   Employee     @relation(fields: [orgId, employeeId], references: [orgId, id])
+  app        App          @relation(fields: [orgId, appId], references: [orgId, id])
 
   @@unique([employeeId, appId])
 }
 
 /// A request waiting for (or decided by) a human.
 model Approval {
-  id          String    @id @default(cuid())
-  requesterId String
-  approverId  String
-  appId       String
-  reason      String
-  status      String    @default("PENDING") // PENDING | APPROVED | DENIED
+  orgId               String       @default("")
+  org                 Organization @relation(fields: [orgId], references: [id])
+  id                  String       @id @default(cuid())
+  requesterId         String
+  approverId          String
+  appId               String
+  reason              String
+  status              String       @default("PENDING") // PENDING | APPROVED | DENIED
   // HIGH-risk apps: after the manager approves, an IT admin must approve too (Stage 8).
-  needsItReview Boolean @default(false)
+  needsItReview       Boolean      @default(false)
   // Step 1 of a two-step request: the manager said yes; now any IT admin (not the same person) decides.
   managerApprovedById String?
   managerApprovedAt   DateTime?
   // The final decision: who made it and, for a denial, why.
-  decidedById  String?
-  decisionNote String?
-  createdAt   DateTime  @default(now())
-  decidedAt   DateTime?
-  requester   Employee  @relation("ApprovalRequester", fields: [requesterId], references: [id])
-  approver    Employee  @relation("ApprovalApprover", fields: [approverId], references: [id])
-  managerApprovedBy Employee? @relation("ApprovalManagerApprover", fields: [managerApprovedById], references: [id])
-  decidedBy   Employee? @relation("ApprovalDecider", fields: [decidedById], references: [id])
-  app         App       @relation(fields: [appId], references: [id])
-  installTicket Ticket?
+  decidedById         String?
+  decisionNote        String?
+  createdAt           DateTime     @default(now())
+  decidedAt           DateTime?
+  requester           Employee     @relation("ApprovalRequester", fields: [orgId, requesterId], references: [orgId, id])
+  approver            Employee     @relation("ApprovalApprover", fields: [orgId, approverId], references: [orgId, id])
+  managerApprovedBy   Employee?    @relation("ApprovalManagerApprover", fields: [orgId, managerApprovedById], references: [orgId, id], onDelete: Restrict)
+  decidedBy           Employee?    @relation("ApprovalDecider", fields: [orgId, decidedById], references: [orgId, id], onDelete: Restrict)
+  app                 App          @relation(fields: [orgId, appId], references: [orgId, id])
+  installTicket       Ticket?
 
-  @@index([approverId, status])
+  @@unique([orgId, id])
+  @@index([orgId, approverId, status])
+  @@index([orgId, requesterId])
 }
 
 // ---------------------------------------------------------------- Devices and tickets
 
 model Device {
-  id             String   @id @default(cuid())
-  serial         String   @unique
+  orgId          String       @default("")
+  org            Organization @relation(fields: [orgId], references: [id])
+  id             String       @id @default(cuid())
+  serial         String
   model          String
-  type           String   // LAPTOP | MONITOR | PHONE
+  type           String // LAPTOP | MONITOR | PHONE
   purchasedAt    DateTime
   warrantyEndsAt DateTime
   ownerId        String
-  owner          Employee @relation(fields: [ownerId], references: [id])
+  owner          Employee     @relation(fields: [orgId, ownerId], references: [orgId, id])
 
-  @@index([ownerId])
+  @@unique([orgId, serial])
+  @@index([orgId, ownerId])
 }
 
 model Ticket {
-  id          String    @id @default(cuid())
-  number      Int       @unique // human-friendly, e.g. #1042
-  title       String
-  description String
-  category    String    // ACCESS | HARDWARE | NETWORK | SOFTWARE | ACCOUNT | OTHER
-  priority    String    // LOW | MEDIUM | HIGH | URGENT
-  status      String    @default("OPEN") // AWAITING_APPROVAL | OPEN | IN_PROGRESS | RESOLVED | CLOSED
-  requesterId String
-  assigneeId  String?
-  createdAt   DateTime  @default(now())
-  resolvedAt  DateTime?
+  orgId        String       @default("")
+  org          Organization @relation(fields: [orgId], references: [id])
+  id           String       @id @default(cuid())
+  number       Int // human-friendly, e.g. #1042; each company counts its own
+  title        String
+  description  String
+  category     String // ACCESS | HARDWARE | NETWORK | SOFTWARE | ACCOUNT | OTHER
+  priority     String // LOW | MEDIUM | HIGH | URGENT
+  status       String       @default("OPEN") // AWAITING_APPROVAL | OPEN | IN_PROGRESS | RESOLVED | CLOSED
+  requesterId  String
+  assigneeId   String?
+  createdAt    DateTime     @default(now())
+  resolvedAt   DateTime?
   // Requests for something new: the manager who must say yes before IT sees it. Empty for problems.
-  approverId  String?
-  approvedAt  DateTime?
+  approverId   String?
+  approvedAt   DateTime?
   // Closed without being done: how (DENIED_BY_MANAGER | DENIED_BY_IT | NOT_DONE | NOT_NEEDED) and why.
   // Both empty on a closed ticket = the work was done.
-  closedAs    String?
-  closeNote   String?
+  closedAs     String?
+  closeNote    String?
   // Set on "install this app" tickets: which app, and the approval it came from (none for automatic access).
   installAppId String?
-  approvalId   String?  @unique
-  installApp  App?      @relation(fields: [installAppId], references: [id])
-  approval    Approval? @relation(fields: [approvalId], references: [id])
-  requester   Employee  @relation("TicketRequester", fields: [requesterId], references: [id])
-  assignee    Employee? @relation("TicketAssignee", fields: [assigneeId], references: [id])
-  approver    Employee? @relation("TicketApprover", fields: [approverId], references: [id])
+  approvalId   String?
+  installApp   App?         @relation(fields: [orgId, installAppId], references: [orgId, id], onDelete: Restrict)
+  approval     Approval?    @relation(fields: [orgId, approvalId], references: [orgId, id], onDelete: Restrict)
+  requester    Employee     @relation("TicketRequester", fields: [orgId, requesterId], references: [orgId, id])
+  assignee     Employee?    @relation("TicketAssignee", fields: [orgId, assigneeId], references: [orgId, id], onDelete: Restrict)
+  approver     Employee?    @relation("TicketApprover", fields: [orgId, approverId], references: [orgId, id], onDelete: Restrict)
 
-  @@index([requesterId, status])
-  @@index([status])
-  @@index([approverId, status])
+  @@unique([orgId, number])
+  @@unique([orgId, approvalId])
+  @@index([orgId, requesterId, status])
+  @@index([orgId, status])
+  @@index([orgId, approverId, status])
 }
 
 // ---------------------------------------------------------------- Audit
 
 /// One row for every tool call the agent makes, and every human decision.
 model AuditLog {
-  id        String   @id @default(cuid())
-  actorId   String   // who it was done for / by
-  action    String   // tool name or event, e.g. "request_access"
-  input     String   // JSON
-  outcome   String   // SUCCESS | DENIED_BY_POLICY | PENDING_APPROVAL | APPROVED | DENIED | ERROR
+  orgId     String       @default("")
+  org       Organization @relation(fields: [orgId], references: [id])
+  id        String       @id @default(cuid())
+  actorId   String // who it was done for / by
+  action    String // tool name or event, e.g. "request_access"
+  input     String // JSON
+  outcome   String // SUCCESS | DENIED_BY_POLICY | PENDING_APPROVAL | APPROVED | DENIED | ERROR
   detail    String?
-  createdAt DateTime @default(now())
-  actor     Employee @relation(fields: [actorId], references: [id])
+  createdAt DateTime     @default(now())
+  actor     Employee     @relation(fields: [orgId, actorId], references: [orgId, id])
 
-  @@index([actorId, createdAt])
-  @@index([action])
+  @@index([orgId, actorId, createdAt])
+  @@index([orgId, createdAt])
 }
 
 // ---------------------------------------------------------------- Chat
 
 model Conversation {
-  id         String    @id @default(cuid())
+  orgId      String       @default("")
+  org        Organization @relation(fields: [orgId], references: [id])
+  id         String       @id @default(cuid())
   employeeId String
   title      String?
-  createdAt  DateTime  @default(now())
-  updatedAt  DateTime  @updatedAt
-  employee   Employee  @relation(fields: [employeeId], references: [id])
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+  employee   Employee     @relation(fields: [orgId, employeeId], references: [orgId, id])
   messages   Message[]
 
-  @@index([employeeId, updatedAt])
+  @@unique([orgId, id])
+  @@index([orgId, employeeId, updatedAt])
 }
 
 model Message {
+  orgId          String       @default("")
+  org            Organization @relation(fields: [orgId], references: [id])
   id             String       @id @default(cuid())
   conversationId String
-  role           String       // user | assistant | tool
-  content        String       // text, or JSON for tool calls/results
+  role           String // user | assistant | tool
+  content        String // text, or JSON for tool calls/results
   createdAt      DateTime     @default(now())
-  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  conversation   Conversation @relation(fields: [orgId, conversationId], references: [orgId, id], onDelete: Cascade)
 
-  @@index([conversationId, createdAt])
+  @@index([orgId, conversationId, createdAt])
+  @@index([orgId, createdAt])
 }
 
 // ---------------------------------------------------------------- Help documents (Stage 7)
 
 /// One searchable piece of a help document (a "## section"), with its embedding.
 model DocChunk {
-  id        String   @id @default(cuid())
-  docSlug   String   // file name without .md, e.g. "vpn-setup"
+  orgId     String       @default("")
+  org       Organization @relation(fields: [orgId], references: [id])
+  id        String       @id @default(cuid())
+  docSlug   String // file name without .md, e.g. "vpn-setup"
   docTitle  String
   section   String
   content   String
-  roles     String   // "all", or a comma list of roles allowed to read it
-  embedding Bytes    // Float32 vector, little-endian
-  model     String   // embedding model used, so a model change forces re-import
-  createdAt DateTime @default(now())
+  roles     String // "all", or a comma list of roles allowed to read it
+  embedding Bytes // Float32 vector, little-endian
+  model     String // embedding model used, so a model change forces re-import
+  createdAt DateTime     @default(now())
 
-  @@index([docSlug])
+  @@index([orgId, model])
 }
 
 // One row per joiner, mover or leaver event, with the values before and after. Answers
 // "what role did Arjun have when he approved this?" long after the Employee row has changed.
 model RoleHistory {
-  id              String    @id @default(cuid())
+  orgId           String       @default("")
+  org             Organization @relation(fields: [orgId], references: [id])
+  id              String       @id @default(cuid())
   employeeId      String
-  event           String    // JOINED | MOVED | LEFT
+  event           String // JOINED | MOVED | LEFT
   oldTitle        String?
   newTitle        String?
   oldRole         String?
@@ -252,24 +320,26 @@ model RoleHistory {
   newManagerId    String?
   oldLocation     String?
   newLocation     String?
-  effectiveAt     DateTime  @default(now())
+  effectiveAt     DateTime     @default(now())
   // PEOPLE_PAGE (an IT admin, in changedById) or HR_SYNC (the HR webhook)
   source          String
   changedById     String?
-  employee        Employee  @relation("RoleHistorySubject", fields: [employeeId], references: [id])
-  changedBy       Employee? @relation("RoleHistoryChanger", fields: [changedById], references: [id])
+  employee        Employee     @relation("RoleHistorySubject", fields: [orgId, employeeId], references: [orgId, id])
+  changedBy       Employee?    @relation("RoleHistoryChanger", fields: [orgId, changedById], references: [orgId, id], onDelete: Restrict)
 
-  @@index([employeeId, effectiveAt])
+  @@index([orgId, employeeId, effectiveAt])
 }
 
 // A short message for one person: "Your Figma request now goes to Kavya Nair."
 model Notification {
-  id         String    @id @default(cuid())
+  orgId      String       @default("")
+  org        Organization @relation(fields: [orgId], references: [id])
+  id         String       @id @default(cuid())
   employeeId String
   text       String
-  createdAt  DateTime  @default(now())
+  createdAt  DateTime     @default(now())
   readAt     DateTime?
-  employee   Employee  @relation(fields: [employeeId], references: [id])
+  employee   Employee     @relation(fields: [orgId, employeeId], references: [orgId, id])
 
-  @@index([employeeId, createdAt])
+  @@index([orgId, employeeId, createdAt])
 }

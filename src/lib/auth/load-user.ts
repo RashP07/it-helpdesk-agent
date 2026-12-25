@@ -1,9 +1,11 @@
-import { db } from "@/lib/db";
+import { allCompaniesDb } from "@/lib/db";
 import type { Role } from "@/lib/domain";
 
 /** What the app knows about a signed-in person. Never taken from the chat: only from the session. */
 export type CurrentUser = {
   id: string;
+  /** Their company. Every database call for this person goes through dbFor(org.id). */
+  org: { id: string; name: string };
   name: string;
   email: string;
   title: string;
@@ -13,15 +15,19 @@ export type CurrentUser = {
   manager: { id: string; name: string } | null;
 };
 
-/** Loads an active employee by id or email. Leavers (active = false) return null. */
-export async function loadUser(where: { id: string } | { email: string }): Promise<CurrentUser | null> {
-  const e = await db.employee.findUnique({
-    where,
-    include: { department: true, manager: { select: { id: true, name: true } } },
+/**
+ * Loads an active employee by id, or by email within a company (two companies can hold the same email).
+ * Leavers (active = false) return null. Looks across companies: this is where we learn which one it is.
+ */
+export async function loadUser(where: { id: string } | { orgId: string; email: string }): Promise<CurrentUser | null> {
+  const e = await allCompaniesDb.employee.findUnique({
+    where: "id" in where ? { id: where.id } : { orgId_email: { orgId: where.orgId, email: where.email } },
+    include: { org: { select: { id: true, name: true } }, department: true, manager: { select: { id: true, name: true } } },
   });
   if (!e || !e.active) return null;
   return {
     id: e.id,
+    org: e.org,
     name: e.name,
     email: e.email,
     title: e.title,

@@ -1,8 +1,8 @@
-// Finds the help-document sections closest in meaning to a question, among those this role may read.
+// Finds the help-document sections closest in meaning to a question, among their own company's articles that their role may read.
 
-import { db } from "@/lib/db";
+import type { CurrentUser } from "@/lib/auth/load-user";
+import { dbFor } from "@/lib/db";
 import { embed, embeddingModelName } from "@/lib/llm";
-import type { Role } from "@/lib/domain";
 import { canReadDoc } from "./parse";
 
 export function toBytes(v: number[]) {
@@ -29,10 +29,10 @@ export const MIN_SCORE = 0.4; // measured: related questions 0.47+, unrelated 0.
 
 export type DocHit = { slug: string; title: string; section: string; content: string; score: number };
 
-export async function searchDocs(query: string, role: Role, limit = 3): Promise<DocHit[]> {
+export async function searchDocs(query: string, user: Pick<CurrentUser, "org" | "role">, limit = 3): Promise<DocHit[]> {
   // Filter by role BEFORE ranking: a section this role can't read is never a candidate.
-  const chunks = (await db.docChunk.findMany({ where: { model: embeddingModelName() } })).filter((c) =>
-    canReadDoc(c.roles, role),
+  const chunks = (await dbFor(user.org.id).docChunk.findMany({ where: { model: embeddingModelName() } })).filter((c) =>
+    canReadDoc(c.roles, user.role),
   );
   if (chunks.length === 0) return [];
   const { vectors } = await embed([query]);

@@ -12,12 +12,15 @@ const bold = (s: string) => `${ESC}[1m${s}${ESC}[0m`;
 
 async function main() {
   const { loadUser } = await import("@/lib/auth/load-user");
+  const { DEMO_USERS } = await import("@/lib/auth/demo-users");
+  // Two companies can hold the same email; for the demo people we know which company is meant.
+  const whoIs = (email: string) => ({ orgId: DEMO_USERS.find((d) => d.email === email)?.orgId ?? "acme", email });
   const { runAgent } = await import("@/lib/agent/agent");
   type ChatMessage = import("@/lib/agent/agent").ChatMessage;
 
   const [email, ...scripted] = process.argv.slice(2);
   if (!email) throw new Error('Usage: pnpm chat <email> ["message" ...]');
-  const user = await loadUser({ email });
+  const user = await loadUser(whoIs(email));
   if (!user) throw new Error(`No active employee with email ${email}`);
   console.log(dim(`Signed in as ${user.name} (${user.title}, ${user.department.name})\n`));
 

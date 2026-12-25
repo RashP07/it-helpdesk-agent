@@ -9,6 +9,9 @@ config({ path: ".env" });
 
 async function main() {
   const { loadUser } = await import("@/lib/auth/load-user");
+  const { DEMO_USERS } = await import("@/lib/auth/demo-users");
+  // Two companies can hold the same email; for the demo people we know which company is meant.
+  const whoIs = (email: string) => ({ orgId: DEMO_USERS.find((d) => d.email === email)?.orgId ?? "acme", email });
   const { runTool } = await import("@/lib/agent/run-tool");
   const { toolDefinitionsFor } = await import("@/lib/agent/tools");
 
@@ -17,7 +20,7 @@ async function main() {
     console.log("Usage: pnpm tool <email> <tool> ['<json input>']");
     process.exit(1);
   }
-  const user = await loadUser({ email });
+  const user = await loadUser(whoIs(email));
   if (!user) throw new Error(`No active employee with email ${email}`);
   console.log(`As ${user.name} (${user.role}, ${user.department.name})\n`);
 

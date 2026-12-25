@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { db } from "@/lib/db";
+import { ACME, db } from "./acme";
 import { loadUser, type CurrentUser } from "@/lib/auth/load-user";
 import { runTool } from "@/lib/agent/run-tool";
 import { toolDefinitionsFor } from "@/lib/agent/tools";
@@ -7,7 +7,7 @@ import { toolDefinitionsFor } from "@/lib/agent/tools";
 let priya: CurrentUser, rahul: CurrentUser, arjun: CurrentUser, meera: CurrentUser;
 
 async function user(email: string) {
-  const u = await loadUser({ email });
+  const u = await loadUser({ orgId: ACME, email });
   if (!u) throw new Error(`missing ${email}`);
   return u;
 }
@@ -123,20 +123,20 @@ describe("other tools", () => {
   it("create_ticket gives the next number to the signed-in person", async () => {
     const r = await runTool("create_ticket", { type: "PROBLEM", title: "VPN slow", description: "Very slow from home", category: "NETWORK" }, { user: priya });
     expect(r.outcome).toBe("SUCCESS");
-    const t = await db.ticket.findUniqueOrThrow({ where: { number: (r.data as { number: number }).number } });
+    const t = await db.ticket.findFirstOrThrow({ where: { number: (r.data as { number: number }).number } });
     expect(t.requesterId).toBe(priya.id);
     expect(t.priority).toBe("MEDIUM");
   });
 
   it("MFA is never reset directly: it opens an urgent ticket", async () => {
     const r = await runTool("request_mfa_reset", { reason: "Lost phone" }, { user: priya });
-    const t = await db.ticket.findUniqueOrThrow({ where: { number: (r.data as { number: number }).number } });
+    const t = await db.ticket.findFirstOrThrow({ where: { number: (r.data as { number: number }).number } });
     expect(t.priority).toBe("URGENT");
   });
 
   it("a leaver can't be loaded, so can't use any tool", async () => {
     await db.employee.update({ where: { id: arjun.id }, data: { active: false } });
-    expect(await loadUser({ email: "arjun.mehta@acme.test" })).toBeNull();
+    expect(await loadUser({ orgId: ACME, email: "arjun.mehta@acme.test" })).toBeNull();
     await db.employee.update({ where: { id: arjun.id }, data: { active: true } });
   });
 });

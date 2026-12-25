@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { db } from "@/lib/db";
+import { dbFor } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/current-user";
 import { LOCATIONS, ROLES } from "@/lib/domain";
 import { applyJoin, applyLeave, applyMove, planJoin, planLeave, planMove, type JmlResult } from "@/lib/jml";
@@ -29,7 +29,7 @@ export async function previewJoin(input: z.infer<typeof Join>): Promise<Preview>
   if (!user) return { errors: [SIGNED_OUT], changes: [] };
   const p = Join.safeParse(input);
   if (!p.success) return BAD_INPUT;
-  const { errors, changes } = await planJoin(db, user, p.data);
+  const { errors, changes } = await planJoin(dbFor(user.org.id), user, p.data);
   return { errors, changes };
 }
 
@@ -38,7 +38,7 @@ export async function previewMove(input: z.infer<typeof Move>): Promise<Preview>
   if (!user) return { errors: [SIGNED_OUT], changes: [] };
   const p = Move.safeParse(input);
   if (!p.success) return BAD_INPUT;
-  const { errors, changes } = await planMove(db, user, p.data);
+  const { errors, changes } = await planMove(dbFor(user.org.id), user, p.data);
   return { errors, changes };
 }
 
@@ -47,7 +47,7 @@ export async function previewLeave(input: z.infer<typeof Leave>): Promise<Previe
   if (!user) return { errors: [SIGNED_OUT], changes: [] };
   const p = Leave.safeParse(input);
   if (!p.success) return BAD_INPUT;
-  const { errors, changes } = await planLeave(db, user, p.data);
+  const { errors, changes } = await planLeave(dbFor(user.org.id), user, p.data);
   return { errors, changes };
 }
 

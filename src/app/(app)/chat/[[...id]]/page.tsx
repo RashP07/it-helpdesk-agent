@@ -24,11 +24,11 @@ async function ChatContent({ params }: Props) {
   let items: ChatItem[] = [];
   if (conversationId) {
     // Only the signed-in person's own conversation; anyone else's id is a 404.
-    const convo = await getConversation(user.id, conversationId);
+    const convo = await getConversation(user, conversationId);
     if (!convo) notFound();
     items = toChatItems(convo.messages);
   }
-  const conversations = await listConversations(user.id);
+  const conversations = await listConversations(user);
 
   return (
     <div className="flex min-h-0 flex-1 md:h-dvh">

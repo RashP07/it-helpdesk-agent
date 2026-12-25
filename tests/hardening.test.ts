@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import OpenAI from "openai";
-import { db } from "@/lib/db";
+import { ACME, db } from "./acme";
+import { loadUser } from "@/lib/auth/load-user";
 import { checkChatLimit } from "@/lib/rate-limit";
 import { classify, failureMessage, LlmError } from "@/lib/llm";
 import { complexReason, pickModel } from "@/lib/agent/route-model";
@@ -34,14 +35,14 @@ describe("rate limit", () => {
   it("counts only this person's own messages from the last hour", async () => {
     process.env.RATE_LIMIT_PER_HOUR = "3";
     const id = await personWithMessages([ago(90), ago(70), ago(10)]); // two are older than an hour
-    const r = await checkChatLimit(id);
+    const r = await checkChatLimit((await loadUser({ id }))!);
     expect(r).toEqual({ ok: true, remaining: 1 });
   });
 
   it("refuses at the limit and says when they can send again", async () => {
     process.env.RATE_LIMIT_PER_HOUR = "3";
     const id = await personWithMessages([ago(50), ago(20), ago(5)]);
-    const r = await checkChatLimit(id);
+    const r = await checkChatLimit((await loadUser({ id }))!);
     expect(r.ok).toBe(false);
     if (r.ok) return;
     // The oldest (50 min ago) frees up in about 10 minutes.
@@ -55,7 +56,7 @@ describe("rate limit", () => {
     const all = await db.message.count({ where: { role: "user", createdAt: { gte: ago(60) } } });
     process.env.RATE_LIMIT_TOTAL_PER_HOUR = String(Math.max(1, all));
     await personWithMessages([ago(1)]);
-    const r = await checkChatLimit(id);
+    const r = await checkChatLimit((await loadUser({ id }))!);
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.message).toMatch(/a lot of messages right now/);
   });
@@ -63,7 +64,7 @@ describe("rate limit", () => {
   it("ignores a broken setting and uses the default of 20", async () => {
     process.env.RATE_LIMIT_PER_HOUR = "lots";
     const id = await personWithMessages(Array.from({ length: 19 }, (_, i) => ago(i + 1)));
-    expect(await checkChatLimit(id)).toEqual({ ok: true, remaining: 0 });
+    expect(await checkChatLimit((await loadUser({ id }))!)).toEqual({ ok: true, remaining: 0 });
   });
 });
 
@@ -81,8 +82,7 @@ describe("AI outages", () => {
 
   it("if the AI fails after a tool ran, the reply says what was already done", async () => {
     const { runAgent } = await import("@/lib/agent/agent");
-    const { loadUser } = await import("@/lib/auth/load-user");
-    const priya = (await loadUser({ email: "priya.sharma@acme.test" }))!;
+    const priya = (await loadUser({ orgId: ACME, email: "priya.sharma@acme.test" }))!;
     llm.complete
       .mockResolvedValueOnce({
         response: { choices: [{ message: { role: "assistant", content: null, tool_calls: [{ id: "1", type: "function", function: { name: "get_my_profile", arguments: "{}" } }] } }] },
@@ -96,8 +96,7 @@ describe("AI outages", () => {
 
   it("if the AI fails before anything ran, the error goes to the caller", async () => {
     const { runAgent } = await import("@/lib/agent/agent");
-    const { loadUser } = await import("@/lib/auth/load-user");
-    const priya = (await loadUser({ email: "priya.sharma@acme.test" }))!;
+    const priya = (await loadUser({ orgId: ACME, email: "priya.sharma@acme.test" }))!;
     llm.complete.mockRejectedValueOnce(new LlmError("busy"));
     await expect(runAgent(priya, [{ role: "user", content: "hi" }])).rejects.toMatchObject({ kind: "busy" });
   });

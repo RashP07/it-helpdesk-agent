@@ -68,6 +68,9 @@ when adding components. In server components, import icons from `@phosphor-icons
 - The LLM proposes; code decides. Every permission check lives in `src/lib/permissions.ts`,
   never in a prompt.
 - Identity comes from the signed-in session, never from what the user types in chat.
+- Companies are kept apart in `src/lib/db.ts`. App code uses `dbFor(user.org.id)`, never `allCompaniesDb`
+  (lint refuses it). A new table needs `orgId`, relations that include it, and a row in
+  `prisma/seed-globex.ts`; `tests/isolation.test.ts` then tests it by itself.
 - Every tool call goes through `src/lib/agent/run-tool.ts`: validate (Zod) → permission →
   risk level → run or hold for approval → audit log.
 - Only `src/lib/llm.ts` talks to the LLM provider (OpenRouter, model DeepSeek Flash, via the OpenAI-compatible API), so the provider can be swapped by changing `.env` (LLM_BASE_URL, LLM_MODEL).

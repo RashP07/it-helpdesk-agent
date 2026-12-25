@@ -1,13 +1,15 @@
 // Chat rate limits (Stage 12): every message costs money, so nobody can run up the bill.
 //
 // - Per person: RATE_LIMIT_PER_HOUR messages in any 60 minutes (default 20).
-// - Everyone together: RATE_LIMIT_TOTAL_PER_HOUR (default 300). The demo lets anyone sign in as
+// - Each company together: RATE_LIMIT_TOTAL_PER_HOUR (default 300), so one busy company can't lock out
+//   another. The demo lets anyone sign in as
 //   any demo user, so the per-person limit alone isn't enough.
 //
 // Counted from the saved chat messages, so it holds across server restarts and several servers.
 // Two messages sent at the very same moment can both get through at the limit; that's acceptable.
 
-import { db } from "@/lib/db";
+import type { CurrentUser } from "@/lib/auth/load-user";
+import { dbFor } from "@/lib/db";
 
 const HOUR = 60 * 60 * 1000;
 
@@ -32,9 +34,10 @@ function inWords(seconds: number) {
   return minutes <= 1 ? "about a minute" : minutes < 60 ? `about ${minutes} minutes` : "about an hour";
 }
 
-export async function checkChatLimit(employeeId: string, now = new Date()): Promise<LimitCheck> {
+export async function checkChatLimit(user: CurrentUser, now = new Date()): Promise<LimitCheck> {
+  const db = dbFor(user.org.id);
   const since = new Date(now.getTime() - HOUR);
-  const mine = { role: "user", createdAt: { gte: since }, conversation: { employeeId } };
+  const mine = { role: "user", createdAt: { gte: since }, conversation: { employeeId: user.id } };
   const all = { role: "user", createdAt: { gte: since } };
   const [myCount, allCount] = await Promise.all([db.message.count({ where: mine }), db.message.count({ where: all })]);
 

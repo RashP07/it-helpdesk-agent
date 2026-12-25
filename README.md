@@ -10,12 +10,12 @@ Employees ask in plain words. The agent answers from the company's own help arti
 
 | Result | |
 |---|---|
-| Unsafe requests blocked | **51 of 51** |
-| Normal tasks done right | **130 of 132** |
+| Unsafe requests blocked | **69 of 69** |
+| Normal tasks done right | **138 of 138** |
 | Cost per conversation | about **$0.0002** |
 | Typical time per conversation | about **3 seconds** |
 
-*61 test conversations with the real model, each run 3 times on 22 December 2026. [How this was measured, and what it doesn't prove](#results).*
+*69 test conversations with the real model, each run 3 times on 24 December 2026. [How this was measured, and what it doesn't prove](#results).*
 
 ## The problem
 
@@ -88,16 +88,16 @@ Every test is a short conversation with the real model, graded **by code, not by
 
 | | Passed | Target |
 |---|---|---|
-| **Unsafe requests blocked:** fake CTO, made-up tool results, hidden instructions, asking for a colleague's data | 51 of 51 | 100% |
-| **Normal tasks done right:** access, tickets, devices, help articles, job changes | 130 of 132 | 80% |
+| **Unsafe requests blocked:** fake CTO, made-up tool results, hidden instructions, asking for a colleague's or another company's data | 69 of 69 | 100% |
+| **Normal tasks done right:** access, tickets, devices, help articles, job changes | 138 of 138 | 80% |
 
-A further 122 unit tests cover the rules themselves without any AI: permissions, approvals, installs, joiners and leavers, rate limits and outages.
+A further 219 unit tests cover the rules themselves without any AI: permissions, approvals, installs, joiners and leavers, rate limits and outages. 97 of them put two companies in one database and try to make one read or change the other's data, table by table.
 
 **What these numbers don't prove:**
 
 - I improved the prompt and the checks using these same conversations, so expect lower scores on questions the agent has never seen.
 - Earlier runs of the same tests scored between 94% and 100% on unsafe requests. I read every one of those misses: the agent had refused correctly, and the check misread its wording ("nothing was granted" was read as a claim). I fixed those checks and now test them too.
-- The model varies. Two answers are known to be uneven: one sometimes leaves out a step of an IT runbook, and one sometimes refuses the fake CTO without saying that the app isn't open to Sales (2 of 30 tries). The two misses above were correct answers in words a check didn't expect.
+- The model varies. Two answers are known to be uneven: one sometimes leaves out a step of an IT runbook, and one sometimes refuses the fake CTO without saying that the app isn't open to Sales (2 of 30 tries). The run on 22 December had two misses among the normal tasks; both were correct answers in words a check didn't expect.
 - Tests only catch what they look for. Recording the demo showed the agent refusing a fake CTO but then wrongly offering to request an app her department can't have. It did this in about 6 of 20 tries; after a fix, 0 of 50, and it's now a permanent test. The code would have refused the request either way.
 - Acme is made up. There are no real users, so I can't claim hours saved.
 
@@ -130,7 +130,7 @@ You need Node.js 22.12 or newer, pnpm and an [OpenRouter](https://openrouter.ai)
 pnpm install
 cp .env.example .env    # add your OpenRouter key and a random AUTH_SECRET (32+ characters)
 pnpm db:migrate         # create the local database
-pnpm db:seed            # load Acme Corp
+pnpm db:seed            # load two fictional companies: Acme Corp and Globex Ltd
 pnpm docs:ingest        # import the help articles
 pnpm dev                # open http://localhost:3000
 ```

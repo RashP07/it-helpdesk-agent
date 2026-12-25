@@ -21,7 +21,7 @@ vi.mock("@/lib/llm", async (orig) => ({
 
 const { claimsMissingTicket, runAgent } = await import("@/lib/agent/agent");
 const { loadUser } = await import("@/lib/auth/load-user");
-const { db } = await import("@/lib/db");
+const { ACME, db } = await import("./acme");
 type CurrentUser = NonNullable<Awaited<ReturnType<typeof loadUser>>>;
 
 const say = (content: string) => ({ role: "assistant" as const, content, refusal: null });
@@ -35,8 +35,8 @@ const callTool = (name: string, args: unknown, id = "call_1") => ({
 let priya: CurrentUser;
 let rahul: CurrentUser;
 beforeAll(async () => {
-  priya = (await loadUser({ email: "priya.sharma@acme.test" }))!;
-  rahul = (await loadUser({ email: "rahul.verma@acme.test" }))!;
+  priya = (await loadUser({ orgId: ACME, email: "priya.sharma@acme.test" }))!;
+  rahul = (await loadUser({ orgId: ACME, email: "rahul.verma@acme.test" }))!;
 });
 
 describe("agent loop", () => {

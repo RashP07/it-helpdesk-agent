@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { PlusIcon } from "@phosphor-icons/react/dist/ssr";
 import { Badge, Card, CardText, LinkButton, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components";
-import { db } from "@/lib/db";
+import { dbFor } from "@/lib/db";
 import { requirePage } from "@/lib/auth/current-user";
 import type { Role } from "@/lib/domain";
 import { Loading, NoAccess, PageShell } from "../page-shell";
@@ -28,7 +28,7 @@ async function PeopleContent({ searchParams }: Props) {
   const { q = "", left } = await searchParams;
   const query = q.trim();
   const showLeft = left === "1";
-  const people = await db.employee.findMany({
+  const people = await dbFor(user.org.id).employee.findMany({
     where: {
       active: !showLeft,
       ...(query ? { OR: [{ name: { contains: query } }, { email: { contains: query.toLowerCase() } }, { title: { contains: query } }] } : {}),

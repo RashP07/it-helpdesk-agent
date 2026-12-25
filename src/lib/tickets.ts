@@ -10,14 +10,12 @@
 // An install ticket is a ticket with installAppId set. One opens by itself when someone gets access to
 // an app that runs on the laptop. Only an IT admin can close it, and that's what "Installed" means.
 
-import { db, isUniqueClash } from "@/lib/db";
-import type { TransactionClient } from "@/generated/prisma/internal/prismaNamespace";
+import { dbFor, isUniqueClash, type OrgTx } from "@/lib/db";
 import type { CurrentUser } from "@/lib/auth/load-user";
 import type { AuditOutcome } from "@/lib/domain";
 import { notify } from "@/lib/notify";
 import { canOpenPage } from "@/lib/permissions";
 
-type Client = typeof db | TransactionClient;
 type NewTicket = {
   title: string; description: string; category: string; priority: string; requesterId: string;
   installAppId?: string; approvalId?: string; status?: "AWAITING_APPROVAL"; approverId?: string;
@@ -27,10 +25,10 @@ type NewTicket = {
 const STILL_OPEN = ["OPEN", "IN_PROGRESS"];
 
 /**
- * Opens a ticket with the next free number (#1001, #1002, ...). Two tickets opened at the same moment
+ * Opens a ticket with the company's next free number (#1001, #1002, ...). Two tickets opened at the same moment
  * can both pick the same number; the database refuses the second, so it simply takes the next one.
  */
-export async function openTicket(c: Client, data: NewTicket) {
+export async function openTicket(c: OrgTx, data: NewTicket) {
   for (let attempt = 0; ; attempt++) {
     const last = await c.ticket.findFirst({ orderBy: { number: "desc" }, select: { number: true } });
     try {
@@ -48,7 +46,7 @@ export async function openTicket(c: Client, data: NewTicket) {
  * Call it in the same transaction as the grant, so nobody gets access without the install being asked for.
  */
 export async function openInstallTicket(
-  c: Client,
+  c: OrgTx,
   { employeeId, app, approvalId, why }: { employeeId: string; app: { id: string; name: string; needsInstall: boolean }; approvalId?: string; why: string },
 ) {
   if (!app.needsInstall) return null;
@@ -71,7 +69,7 @@ export async function openInstallTicket(
 }
 
 /** The install ticket IT still has to do for this person and app, if any. */
-export function openInstall(c: Client, employeeId: string, appId: string) {
+export function openInstall(c: OrgTx, employeeId: string, appId: string) {
   return c.ticket.findFirst({ where: { requesterId: employeeId, installAppId: appId, status: { in: STILL_OPEN } } });
 }
 
@@ -100,12 +98,12 @@ export function ticketStatus(t: TicketState): { text: string; tone: TicketTone }
 
 /** Ticket requests waiting for this person's yes or no. */
 export function ticketsToApprove(user: CurrentUser) {
-  return db.ticket.findMany({ where: { approverId: user.id, status: "AWAITING_APPROVAL" }, include: withPeople, orderBy: { number: "asc" } });
+  return dbFor(user.org.id).ticket.findMany({ where: { approverId: user.id, status: "AWAITING_APPROVAL" }, include: withPeople, orderBy: { number: "asc" } });
 }
 
 /** Ticket requests this person has decided, newest first. */
 export function ticketsDecidedBy(user: CurrentUser, take = 20) {
-  return db.ticket.findMany({
+  return dbFor(user.org.id).ticket.findMany({
     where: { approverId: user.id, OR: [{ approvedAt: { not: null } }, { closedAs: "DENIED_BY_MANAGER" }] },
     include: withPeople, orderBy: { number: "desc" }, take,
   });
@@ -114,6 +112,7 @@ export function ticketsDecidedBy(user: CurrentUser, take = 20) {
 /** Approve (it goes to IT) or deny (it closes, with a reason). Only the ticket's approver can. */
 export async function decideTicket(actor: CurrentUser, ticketId: string, decision: "APPROVE" | "DENY", note?: string): Promise<TicketResult> {
   const result = await decideStep(actor, ticketId, decision, note?.trim());
+  const db = dbFor(actor.org.id);
   await db.auditLog.create({
     data: {
       actorId: actor.id,
@@ -123,11 +122,12 @@ export async function decideTicket(actor: CurrentUser, ticketId: string, decisio
       detail: result.message,
     },
   });
-  if (result.tell) await notify(result.tell.id, result.tell.text);
+  if (result.tell) await notify(db, result.tell.id, result.tell.text);
   return { ok: result.outcome !== "DENIED_BY_POLICY", message: result.message };
 }
 
 async function decideStep(actor: CurrentUser, ticketId: string, decision: "APPROVE" | "DENY", note: string | undefined): Promise<Outcome> {
+  const db = dbFor(actor.org.id);
   const t = await db.ticket.findUnique({ where: { id: ticketId }, include: { requester: true } });
   if (!t) return refuse("That ticket doesn't exist.");
   if (t.requesterId === actor.id) return refuse("You can't decide your own request.");
@@ -167,18 +167,18 @@ const withPeople = {
 } as const;
 const URGENCY: Record<string, number> = { URGENT: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
 
-/** Everything still to do: most urgent first, then oldest first. */
-export async function ticketsToDo() {
-  const rows = await db.ticket.findMany({ where: { status: { in: STILL_OPEN } }, include: withPeople, orderBy: { number: "asc" } });
+/** Everything the company still has to do: most urgent first, then oldest first. */
+export async function ticketsToDo(user: CurrentUser) {
+  const rows = await dbFor(user.org.id).ticket.findMany({ where: { status: { in: STILL_OPEN } }, include: withPeople, orderBy: { number: "asc" } });
   return rows.sort((a, b) => (URGENCY[a.priority] ?? 9) - (URGENCY[b.priority] ?? 9));
 }
 
-export function ticketsFinished(take = 20) {
-  return db.ticket.findMany({ where: { status: { in: ["RESOLVED", "CLOSED"] }, OR: [{ closedAs: null }, { closedAs: { not: "DENIED_BY_MANAGER" } }] }, include: withPeople, orderBy: { resolvedAt: "desc" }, take });
+export function ticketsFinished(user: CurrentUser, take = 20) {
+  return dbFor(user.org.id).ticket.findMany({ where: { status: { in: ["RESOLVED", "CLOSED"] }, OR: [{ closedAs: null }, { closedAs: { not: "DENIED_BY_MANAGER" } }] }, include: withPeople, orderBy: { resolvedAt: "desc" }, take });
 }
 
-export function ticketsToDoCount() {
-  return db.ticket.count({ where: { status: { in: STILL_OPEN } } });
+export function ticketsToDoCount(user: CurrentUser) {
+  return dbFor(user.org.id).ticket.count({ where: { status: { in: STILL_OPEN } } });
 }
 
 /** NO = deny a request, or say a problem can't be fixed. */
@@ -189,6 +189,7 @@ const AUDIT_NAME: Record<TicketAction, string> = { START: "start_ticket", DONE: 
 /** Move a ticket along. Never throws for a rule violation: it returns { ok: false, message }. */
 export async function workTicket(actor: CurrentUser, ticketId: string, action: TicketAction, note?: string): Promise<TicketResult> {
   const result = await work(actor, ticketId, action, note?.trim());
+  const db = dbFor(actor.org.id);
   await db.auditLog.create({
     data: {
       actorId: actor.id,
@@ -198,7 +199,7 @@ export async function workTicket(actor: CurrentUser, ticketId: string, action: T
       detail: result.message,
     },
   });
-  if (result.tell) await notify(result.tell.id, result.tell.text);
+  if (result.tell) await notify(db, result.tell.id, result.tell.text);
   return { ok: result.outcome !== "DENIED_BY_POLICY", message: result.message };
 }
 
@@ -210,6 +211,7 @@ async function work(
 ): Promise<Outcome> {
   if (!canOpenPage(actor.role, "tickets")) return refuse("Only IT admins can work on tickets.");
 
+  const db = dbFor(actor.org.id);
   const t = await db.ticket.findUnique({ where: { id: ticketId }, include: { installApp: true, requester: true } });
   if (!t) return refuse("That ticket doesn't exist.");
   if (t.status === "AWAITING_APPROVAL") return refuse(`Ticket #${t.number} is still waiting for the manager.`);
@@ -217,7 +219,7 @@ async function work(
   const who = t.requester.name;
   const app = t.installApp?.name;
   // Only change it if it's still as we read it: two people may click at the same moment.
-  const change = async (data: { status: string; resolvedAt?: Date; closedAs?: string; closeNote?: string }, c: Client = db) =>
+  const change = async (data: { status: string; resolvedAt?: Date; closedAs?: string; closeNote?: string }, c: OrgTx = db) =>
     (await c.ticket.updateMany({ where: { id: t.id, status: t.status }, data: { ...data, assigneeId: actor.id } })).count === 1;
   const tooLate = () => refuse(`Someone else changed ticket #${t.number} a moment ago. Refresh to see it.`);
 

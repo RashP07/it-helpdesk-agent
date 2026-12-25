@@ -1,5 +1,6 @@
 import "server-only";
-import { db } from "@/lib/db";
+import { dbFor } from "@/lib/db";
+import type { CurrentUser } from "@/lib/auth/load-user";
 import type { ChatMessage, ToolStep } from "@/lib/agent/agent";
 import type { AuditOutcome } from "@/lib/domain";
 
@@ -14,9 +15,9 @@ export type ChatItem =
   | { id: string; role: "agent"; text: string; steps: SavedStep[] };
 
 /** The person's own conversations, newest first. Never anyone else's. */
-export function listConversations(employeeId: string) {
-  return db.conversation.findMany({
-    where: { employeeId },
+export function listConversations(user: CurrentUser) {
+  return dbFor(user.org.id).conversation.findMany({
+    where: { employeeId: user.id },
     orderBy: { updatedAt: "desc" },
     take: 30,
     select: { id: true, title: true, updatedAt: true },
@@ -24,9 +25,9 @@ export function listConversations(employeeId: string) {
 }
 
 /** A conversation only if it belongs to this person; otherwise null. */
-export async function getConversation(employeeId: string, id: string) {
-  return db.conversation.findFirst({
-    where: { id, employeeId },
+export async function getConversation(user: CurrentUser, id: string) {
+  return dbFor(user.org.id).conversation.findFirst({
+    where: { id, employeeId: user.id },
     include: { messages: { orderBy: { createdAt: "asc" } } },
   });
 }
@@ -47,26 +48,27 @@ export function toChatItems(messages: { id: string; role: string; content: strin
 }
 
 /** The text-only history the model sees (tool details are summarised in the replies). */
-export async function modelHistory(conversationId: string): Promise<ChatMessage[]> {
-  const rows = await db.message.findMany({
-    where: { conversationId, role: { in: ["user", "assistant"] } },
+export async function modelHistory(user: CurrentUser, conversationId: string): Promise<ChatMessage[]> {
+  const rows = await dbFor(user.org.id).message.findMany({
+    where: { conversationId, conversation: { employeeId: user.id }, role: { in: ["user", "assistant"] } },
     orderBy: { createdAt: "desc" },
     take: HISTORY_LIMIT,
   });
   return rows.reverse().map((r) => ({ role: r.role as "user" | "assistant", content: r.content }));
 }
 
-export async function startConversation(employeeId: string, firstMessage: string) {
+export async function startConversation(user: CurrentUser, firstMessage: string) {
   const title = firstMessage.length > 60 ? `${firstMessage.slice(0, 57)}…` : firstMessage;
-  return db.conversation.create({ data: { employeeId, title } });
+  return dbFor(user.org.id).conversation.create({ data: { employeeId: user.id, title } });
 }
 
-export function saveUserMessage(conversationId: string, text: string) {
-  return db.message.create({ data: { conversationId, role: "user", content: text } });
+export function saveUserMessage(user: CurrentUser, conversationId: string, text: string) {
+  return dbFor(user.org.id).message.create({ data: { conversationId, role: "user", content: text } });
 }
 
 /** Saves the tool steps, then the reply, and bumps the conversation to the top of the list. */
-export async function saveAgentTurn(conversationId: string, steps: ToolStep[], reply: string) {
+export async function saveAgentTurn(user: CurrentUser, conversationId: string, steps: ToolStep[], reply: string) {
+  const db = dbFor(user.org.id);
   for (const s of steps) {
     const saved: SavedStep = { tool: s.tool, outcome: s.result.outcome, message: s.result.message };
     await db.message.create({ data: { conversationId, role: "tool", content: JSON.stringify(saved) } });

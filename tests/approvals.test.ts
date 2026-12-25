@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { db } from "@/lib/db";
+import { ACME, db } from "./acme";
 import { loadUser, type CurrentUser } from "@/lib/auth/load-user";
 import { decide, pendingFor, statusText, stepOf } from "@/lib/approvals";
 
 let priya: CurrentUser, rahul: CurrentUser, arjun: CurrentUser, kavya: CurrentUser, meera: CurrentUser, otherIt: CurrentUser;
 
 beforeAll(async () => {
-  const byEmail = async (email: string) => (await loadUser({ email }))!;
+  const byEmail = async (email: string) => (await loadUser({ orgId: ACME, email }))!;
   [priya, rahul, arjun, kavya, meera] = await Promise.all(
     ["priya.sharma", "rahul.verma", "arjun.mehta", "kavya.nair", "meera.iyer"].map((n) => byEmail(`${n}@acme.test`)),
   );

@@ -5,6 +5,20 @@ import nextTs from "eslint-config-next/typescript";
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
+  // The wall between companies: app code uses dbFor(user.org.id). Only sign-in runs before we know the company.
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/lib/db.ts", "src/lib/auth/actions.ts", "src/lib/auth/load-user.ts", "src/app/login/page.tsx"],
+    rules: {
+      "no-restricted-imports": ["error", {
+        paths: [{ name: "@/lib/db", importNames: ["allCompaniesDb"], message: "This reads every company. Use dbFor(user.org.id)." }],
+        patterns: [
+          { regex: "^\\.{1,2}/(.*/)?db$", message: 'Import from "@/lib/db".' },
+          { regex: "generated/prisma/client$|^@prisma/client$", message: "Use dbFor(user.org.id) from @/lib/db." },
+        ],
+      }],
+    },
+  },
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:

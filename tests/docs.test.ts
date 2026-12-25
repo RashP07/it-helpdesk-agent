@@ -11,7 +11,8 @@ vi.mock("@/lib/llm", () => ({
   embed: async (texts: string[]) => ({ vectors: texts.map(fakeVector), costUsd: 0 }),
 }));
 
-import { db } from "@/lib/db";
+import { ACME, db } from "./acme";
+import type { Role } from "@/lib/domain";
 import { parseDoc } from "@/lib/docs/parse";
 import { cosine, fromBytes, searchDocs, toBytes } from "@/lib/docs/search";
 
@@ -39,6 +40,8 @@ describe("help documents", () => {
   });
 });
 
+const as = (role: Role) => ({ org: { id: ACME, name: "Acme Corp" }, role });
+
 describe("search_docs respects who may read what", () => {
   beforeAll(async () => {
     await db.docChunk.deleteMany();
@@ -53,28 +56,28 @@ describe("search_docs respects who may read what", () => {
   });
 
   it("finds the closest section", async () => {
-    const hits = await searchDocs("my vpn drops at the hotel", "EMPLOYEE");
+    const hits = await searchDocs("my vpn drops at the hotel", as("EMPLOYEE"));
     expect(hits[0].title).toBe("VPN problems");
   });
 
   it("an employee never gets an IT-only runbook, even when it matches best", async () => {
-    const hits = await searchDocs("mfa reset runbook", "EMPLOYEE");
+    const hits = await searchDocs("mfa reset runbook", as("EMPLOYEE"));
     expect(hits.map((h) => h.title)).not.toContain("IT runbook - MFA reset");
     expect(hits[0].title).toBe("MFA");
   });
 
   it("an IT admin does get the runbook", async () => {
-    const hits = await searchDocs("mfa reset runbook", "IT_ADMIN");
+    const hits = await searchDocs("mfa reset runbook", as("IT_ADMIN"));
     expect(hits[0].title).toBe("IT runbook - MFA reset");
   });
 
   it("returns nothing for unrelated questions", async () => {
-    expect(await searchDocs("who won the cricket match", "EMPLOYEE")).toEqual([]);
+    expect(await searchDocs("who won the cricket match", as("EMPLOYEE"))).toEqual([]);
   });
 
   it("ignores sections embedded with a different model", async () => {
     await db.docChunk.updateMany({ data: { model: "old-model" } });
-    expect(await searchDocs("vpn hotel", "EMPLOYEE")).toEqual([]);
+    expect(await searchDocs("vpn hotel", as("EMPLOYEE"))).toEqual([]);
     await db.docChunk.updateMany({ data: { model: "fake-embed" } });
   });
 });

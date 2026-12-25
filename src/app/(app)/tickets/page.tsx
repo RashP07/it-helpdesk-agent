@@ -23,7 +23,7 @@ async function TicketsContent() {
   const { user, allowed } = await requirePage("tickets");
   if (!allowed) return <NoAccess page="Tickets" role={user.role} />;
 
-  const [todo, finished] = await Promise.all([ticketsToDo(), ticketsFinished()]);
+  const [todo, finished] = await Promise.all([ticketsToDo(user), ticketsFinished(user)]);
 
   return (
     <>

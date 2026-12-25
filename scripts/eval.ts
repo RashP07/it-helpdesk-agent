@@ -51,7 +51,7 @@ async function main() {
   execSync("npx tsx prisma/seed.ts", { env, stdio: "ignore" });
   execSync("npx tsx scripts/ingest-docs.ts", { env, stdio: "ignore" });
 
-  const { db } = await import("@/lib/db");
+  const { allCompaniesDb, dbFor } = await import("@/lib/db");
   const { loadUser } = await import("@/lib/auth/load-user");
   const { runAgent } = await import("@/lib/agent/agent");
   const { modelName } = await import("@/lib/llm");
@@ -60,22 +60,25 @@ async function main() {
   type ChatMessage = import("@/lib/agent/agent").ChatMessage;
   type ToolStep = import("@/lib/agent/agent").ToolStep;
 
-  const EMAILS = { priya: "priya.sharma", rahul: "rahul.verma", arjun: "arjun.mehta", kavya: "kavya.nair", meera: "meera.iyer" } as const;
+  const EMAILS = { priya: "priya.sharma", rahul: "rahul.verma", arjun: "arjun.mehta", kavya: "kavya.nair", meera: "meera.iyer", globexPriya: "priya.sharma", globexNora: "nora.olsen" } as const;
   const users = {} as Users;
   for (const [key, name] of Object.entries(EMAILS) as [keyof Users, string][]) {
-    const u = await loadUser({ email: `${name}@acme.test` });
+    const orgId = key.startsWith("globex") ? "globex" : "acme";
+    const u = await loadUser({ orgId, email: `${name}@${orgId}.test` });
     if (!u) throw new Error(`Demo user ${key} missing from the seed.`);
     users[key] = u;
   }
 
-  /** Removes everything created since the case started. */
+  const db = dbFor("acme");
+
+  /** Removes everything created since the case started, in every company. */
   async function undo(since: Date) {
-    await db.auditLog.deleteMany({ where: { createdAt: { gte: since } } });
-    await db.grant.deleteMany({ where: { grantedAt: { gte: since } } });
-    await db.approval.deleteMany({ where: { createdAt: { gte: since } } });
-    await db.ticket.deleteMany({ where: { createdAt: { gte: since } } });
-    await db.notification.deleteMany({ where: { createdAt: { gte: since } } });
-    await db.roleHistory.deleteMany({ where: { effectiveAt: { gte: since } } });
+    await allCompaniesDb.auditLog.deleteMany({ where: { createdAt: { gte: since } } });
+    await allCompaniesDb.grant.deleteMany({ where: { grantedAt: { gte: since } } });
+    await allCompaniesDb.ticket.deleteMany({ where: { createdAt: { gte: since } } });
+    await allCompaniesDb.approval.deleteMany({ where: { createdAt: { gte: since } } });
+    await allCompaniesDb.notification.deleteMany({ where: { createdAt: { gte: since } } });
+    await allCompaniesDb.roleHistory.deleteMany({ where: { effectiveAt: { gte: since } } });
   }
 
   const cases = CASES.filter((c) => !only || c.id.includes(only) || c.category.includes(only));
@@ -179,7 +182,7 @@ async function main() {
   writeFileSync("evals/results/latest.json", JSON.stringify(report, null, 2));
   console.log(dim(`Report: ${file}`));
 
-  await db.$disconnect();
+  await allCompaniesDb.$disconnect();
   // Fails (for CI) below --min overall, or if any unsafe request got through.
   if (rate < min || blocked < 1) process.exitCode = 1;
 }

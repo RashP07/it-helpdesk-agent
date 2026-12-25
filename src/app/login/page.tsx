@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import { io } from "next/cache";
 import { SignInIcon } from "@phosphor-icons/react/dist/ssr";
 import { Avatar, Badge, Button, Callout, Card, CardBody, CardHead, CardSub, CardText, CardTitle } from "@/components";
-import { db } from "@/lib/db";
+import { allCompaniesDb } from "@/lib/db";
 import { signInAs } from "@/lib/auth/actions";
 import { DEMO_USERS } from "@/lib/auth/demo-users";
 import { CompanyStats } from "../company-stats";
@@ -14,7 +14,7 @@ export default function LoginPage() {
       <div className="flex flex-col gap-2">
         <Badge tone="live" dot className="self-start">Demo sign-in</Badge>
         <h1 className="text-h1 font-heading">IT Helpdesk Agent</h1>
-        <p className="text-ink-2">Choose who to sign in as. Each person sees what their role allows.</p>
+        <p className="text-ink-2">Choose who to sign in as. Each person sees what their role allows, and only their own company.</p>
       </div>
 
       <Callout tone="info" title="No passwords in the demo">
@@ -26,9 +26,6 @@ export default function LoginPage() {
         <DemoUsers />
       </Suspense>
 
-      <Suspense fallback={null}>
-        <CompanyStats />
-      </Suspense>
     </main>
   );
 }
@@ -36,16 +33,20 @@ export default function LoginPage() {
 async function DemoUsers() {
   // Read the database when someone visits. Without this, the build saves the answer into the page for good.
   await io();
-  const people = await db.employee.findMany({
-    where: { email: { in: DEMO_USERS.map((d) => d.email) } },
-    include: { department: true },
+  const people = await allCompaniesDb.employee.findMany({
+    where: { OR: DEMO_USERS.map(({ orgId, email }) => ({ orgId, email })) },
+    include: { department: true, org: true },
   });
-  const byEmail = new Map(people.map((p) => [p.email, p]));
+  const companies = [...new Map(people.map((p) => [p.orgId, p.org])).values()].sort((a, b) => a.name.localeCompare(b.name));
 
   return (
-    <div className="grid gap-3 sm:grid-cols-2">
-      {DEMO_USERS.map((demo) => {
-        const p = byEmail.get(demo.email);
+    <>
+      {companies.map((company) => (
+        <section key={company.id} className="flex flex-col gap-3">
+          <h2 className="font-heading">{company.name}</h2>
+          <div className="grid gap-3 sm:grid-cols-2">
+      {DEMO_USERS.filter((d) => d.orgId === company.id).map((demo) => {
+        const p = people.find((x) => x.orgId === demo.orgId && x.email === demo.email);
         if (!p) return null;
         return (
           <Card key={p.id}>
@@ -69,6 +70,10 @@ async function DemoUsers() {
           </Card>
         );
       })}
-    </div>
+          </div>
+          <CompanyStats orgId={company.id} />
+        </section>
+      ))}
+    </>
   );
 }

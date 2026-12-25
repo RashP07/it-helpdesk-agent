@@ -1,6 +1,9 @@
 // Fixed values stored as strings in the database (so the schema works on SQLite and Postgres).
 // Code that writes these fields should use these constants, never free text.
 
+/** The demo company from the seed. The HR webhook feeds this one until each company has its own key (step 1.7). */
+export const DEMO_ORG_ID = "acme";
+
 export const ROLES = ["EMPLOYEE", "MANAGER", "IT_ADMIN"] as const;
 export type Role = (typeof ROLES)[number];
 

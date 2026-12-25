@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { beforeAll, describe, expect, it } from "vitest";
-import { db } from "@/lib/db";
+import { ACME, db } from "./acme";
 import { loadUser, type CurrentUser } from "@/lib/auth/load-user";
 import { runTool } from "@/lib/agent/run-tool";
 import { decide } from "@/lib/approvals";
@@ -19,7 +19,7 @@ async function person(departmentId: string, role: Role = "EMPLOYEE", managerId: 
   return as(id);
 }
 beforeAll(async () => {
-  meera = (await loadUser({ email: "meera.iyer@acme.test" }))!;
+  meera = (await loadUser({ orgId: ACME, email: "meera.iyer@acme.test" }))!;
   boss = await person("SALES", "MANAGER");
 });
 
@@ -48,7 +48,7 @@ describe("ask → approve → IT installs → installed", () => {
     expect(t.description).toContain(`T-${rep.id}`);
     expect(ticketStatus(t).text).toBe("Waiting for IT to install");
     expect(await lastNote(rep)).toMatch(new RegExp(`approved your Figma request.*#${t.number}`));
-    expect((await ticketsToDo()).map((x) => x.id)).toContain(t.id);
+    expect((await ticketsToDo(meera)).map((x) => x.id)).toContain(t.id);
 
     expect((await workTicket(meera, t.id, "START")).ok).toBe(true);
     expect(ticketStatus((await installOf(rep))!).text).toBe("IT is installing it");

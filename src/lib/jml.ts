@@ -1,6 +1,6 @@
 // Joiner, Mover, Leaver (plan Stage 11). When someone joins, changes job or leaves, their access,
 // requests and team follow automatically. IT admins run these from the People page; the HR system
-// runs them through /api/hr-webhook (as HR_SYNC). Nobody can do it through the chat.
+// runs them through /api/hr-webhook (as the HR system). Nobody can do it through the chat.
 //
 // Each change is planned first: plan*() reads the current state and returns what would happen
 // (in plain words) plus the exact operations. The People page shows the plan as a preview.
@@ -8,19 +8,17 @@
 // either everything happens or nothing does. One audit row per change.
 
 import { randomUUID } from "node:crypto";
-import { db } from "@/lib/db";
-import type { TransactionClient } from "@/generated/prisma/internal/prismaNamespace";
+import { dbFor, type OrgTx } from "@/lib/db";
 import type { CurrentUser } from "@/lib/auth/load-user";
 import { LOCATIONS, ROLES, type Location, type Risk, type Role } from "@/lib/domain";
 import { decideAccess } from "@/lib/permissions";
 import { openInstall, openTicket } from "@/lib/tickets";
 
-type Client = typeof db | TransactionClient;
-
 /** Who makes the change: an IT admin on the People page, or the HR system through the webhook. */
-export const HR_SYNC = { id: "HR_SYNC", role: "HR_SYNC", name: "HR system" } as const;
-export type Actor = CurrentUser | typeof HR_SYNC;
-const isHr = (a: Actor): a is typeof HR_SYNC => a.role === "HR_SYNC";
+export type HrSync = { id: "HR_SYNC"; role: "HR_SYNC"; name: string; org: CurrentUser["org"] };
+export const hrSync = (org: CurrentUser["org"]): HrSync => ({ id: "HR_SYNC", role: "HR_SYNC", name: "HR system", org });
+export type Actor = CurrentUser | HrSync;
+const isHr = (a: Actor): a is HrSync => a.role === "HR_SYNC";
 /** The employee behind the change, if it's a person. */
 const personId = (a: Actor) => (isHr(a) ? null : a.id);
 
@@ -60,7 +58,7 @@ export type LeaveInput = { employeeId: string };
 
 // ---------------------------------------------------------------- Shared helpers
 
-async function apps(c: Client) {
+async function apps(c: OrgTx) {
   return c.app.findMany({ include: { departments: true }, orderBy: { name: "asc" } });
 }
 type AppRow = Awaited<ReturnType<typeof apps>>[number];
@@ -73,7 +71,7 @@ function birthright(all: AppRow[], departmentId: string) {
 }
 
 /** Checks a proposed manager: active, allowed to approve, and not creating a loop (A manages B manages A). */
-async function checkManager(c: Client, managerId: string | null, employeeId: string | null, movingUnder: string[] = []) {
+async function checkManager(c: OrgTx, managerId: string | null, employeeId: string | null, movingUnder: string[] = []) {
   if (!managerId) return null;
   if (managerId === employeeId) return "Someone can't be their own manager.";
   if (movingUnder.includes(managerId)) return "The new manager can't also become one of their reports.";
@@ -94,7 +92,7 @@ async function checkManager(c: Client, managerId: string | null, employeeId: str
  * (`after` holds the people whose manager this move changes). Reaching the person means a loop,
  * e.g. HR makes Kavya report to Lee while making Lee's own manager report to Kavya.
  */
-async function loopAfterMove(c: Client, employeeId: string, newManagerId: string | null, after: Map<string, string | null>) {
+async function loopAfterMove(c: OrgTx, employeeId: string, newManagerId: string | null, after: Map<string, string | null>) {
   let cursor = newManagerId;
   for (let i = 0; cursor && i < 100; i++) {
     if (cursor === employeeId) return true;
@@ -103,7 +101,7 @@ async function loopAfterMove(c: Client, employeeId: string, newManagerId: string
   return false;
 }
 
-async function nameOf(c: Client, id: string | null) {
+async function nameOf(c: OrgTx, id: string | null) {
   if (!id) return "no manager";
   return (await c.employee.findUnique({ where: { id }, select: { name: true } }))?.name ?? "unknown";
 }
@@ -112,7 +110,7 @@ async function nameOf(c: Client, id: string | null) {
  * Who should decide a request now. The requester's manager (after the change), or else an IT admin.
  * `excluding` is someone who can no longer approve (the leaver, or a demoted manager).
  */
-async function approverFor(c: Client, requesterId: string, managerAfter: string | null, excluding: string) {
+async function approverFor(c: OrgTx, requesterId: string, managerAfter: string | null, excluding: string) {
   if (managerAfter && managerAfter !== excluding) return managerAfter;
   const it = await c.employee.findFirst({
     where: { role: "IT_ADMIN", active: true, id: { notIn: [requesterId, excluding] } },
@@ -122,7 +120,7 @@ async function approverFor(c: Client, requesterId: string, managerAfter: string 
   return it?.id ?? null;
 }
 
-async function itAdminCount(c: Client, excluding: string) {
+async function itAdminCount(c: OrgTx, excluding: string) {
   return c.employee.count({ where: { role: "IT_ADMIN", active: true, id: { not: excluding } } });
 }
 
@@ -147,7 +145,7 @@ class Notes {
 
 // ---------------------------------------------------------------- Joiner
 
-export async function planJoin(c: Client, actor: Actor, input: JoinInput): Promise<Plan> {
+export async function planJoin(c: OrgTx, actor: Actor, input: JoinInput): Promise<Plan> {
   const errors: string[] = [];
   const changes: string[] = [];
   const ops: Op[] = [];
@@ -159,11 +157,11 @@ export async function planJoin(c: Client, actor: Actor, input: JoinInput): Promi
   const title = input.title.trim();
   if (name.length < 2) errors.push("Enter the person's full name.");
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.push("Enter a valid work email.");
-  else if (await c.employee.findUnique({ where: { email } })) errors.push("Someone already has that email.");
+  else if (await c.employee.findFirst({ where: { email } })) errors.push("Someone already has that email.");
   if (title.length < 2) errors.push("Enter a job title.");
   if (!ROLES.includes(input.role)) errors.push("Choose a role.");
   if (!LOCATIONS.includes(input.location)) errors.push("Choose a location.");
-  const dept = await c.department.findUnique({ where: { id: input.departmentId } });
+  const dept = await c.department.findFirst({ where: { id: input.departmentId } });
   if (!dept) errors.push("Choose a department.");
   if (input.role === "IT_ADMIN" && input.departmentId !== "IT") errors.push("Only people in IT can be IT admins.");
   const managerError = await checkManager(c, input.managerId, null);
@@ -187,7 +185,7 @@ export async function planJoin(c: Client, actor: Actor, input: JoinInput): Promi
   if (input.role !== "EMPLOYEE") changes.push(`They can open the Approvals page as ${ROLE_LABEL[input.role]}`);
   ops.push({ t: "history", data: { employeeId: id, event: "JOINED", newTitle: title, newRole: input.role, newDepartmentId: input.departmentId, newManagerId: input.managerId, newLocation: input.location } });
   const notes = new Notes();
-  notes.add(id, `Welcome to Acme! You start as ${title} in ${dept!.name}. Your starter apps are ready: ${starter.map((a) => a.name).join(", ")}.`);
+  notes.add(id, `Welcome to ${actor.org.name}! You start as ${title} in ${dept!.name}. Your starter apps are ready: ${starter.map((a) => a.name).join(", ")}.`);
   notes.add(input.managerId, `${name} joins your team as ${title}. IT is preparing their laptop.`);
   ops.push(...notes.ops());
   changes.push(`Notify ${notes.size === 1 ? name : `${name} and their manager`}`);
@@ -196,7 +194,7 @@ export async function planJoin(c: Client, actor: Actor, input: JoinInput): Promi
 
 // ---------------------------------------------------------------- Mover
 
-export async function planMove(c: Client, actor: Actor, input: MoveInput): Promise<Plan> {
+export async function planMove(c: OrgTx, actor: Actor, input: MoveInput): Promise<Plan> {
   const errors: string[] = [];
   const changes: string[] = [];
   const ops: Op[] = [];
@@ -219,7 +217,7 @@ export async function planMove(c: Client, actor: Actor, input: MoveInput): Promi
   const newReportIds = [...new Set(input.newReportIds ?? [])];
   if (title.length < 2) errors.push("Enter a job title.");
   if (!ROLES.includes(input.role)) errors.push("Choose a role.");
-  const dept = await c.department.findUnique({ where: { id: input.departmentId } });
+  const dept = await c.department.findFirst({ where: { id: input.departmentId } });
   if (!dept) errors.push("Choose a department.");
   if (input.role === "IT_ADMIN" && input.departmentId !== "IT") errors.push("Only people in IT can be IT admins.");
   const location = input.location ?? (e.location as Location);
@@ -384,7 +382,7 @@ export async function planMove(c: Client, actor: Actor, input: MoveInput): Promi
 
 // ---------------------------------------------------------------- Leaver
 
-export async function planLeave(c: Client, actor: Actor, input: LeaveInput): Promise<Plan> {
+export async function planLeave(c: OrgTx, actor: Actor, input: LeaveInput): Promise<Plan> {
   const changes: string[] = [];
   const ops: Op[] = [];
   const adminError = requireAdmin(actor);
@@ -491,7 +489,7 @@ export async function planLeave(c: Client, actor: Actor, input: LeaveInput): Pro
 
 // ---------------------------------------------------------------- Apply
 
-async function run(tx: TransactionClient, actor: Actor, ops: Op[]) {
+async function run(tx: OrgTx, actor: Actor, ops: Op[]) {
   for (const op of ops) {
     switch (op.t) {
       case "create":
@@ -548,9 +546,10 @@ async function apply(
   action: "jml_join" | "jml_move" | "jml_leave",
   actor: Actor,
   input: unknown,
-  plan: (c: Client) => Promise<Plan>,
+  plan: (c: OrgTx) => Promise<Plan>,
   subjectId: string | null,
 ): Promise<JmlResult> {
+  const db = dbFor(actor.org.id);
   const result = await db.$transaction(async (tx) => {
     const p = await plan(tx); // planned again on the state right now, not the one the preview saw
     if (p.errors.length) return { ok: false, message: p.errors.join(" "), changes: [] };
@@ -558,7 +557,9 @@ async function apply(
     return { ok: true, message: "Done.", changes: p.changes };
   });
   // The audit log names an employee. For HR events that's the person changed, and the source says HR.
-  const who = personId(actor) ?? subjectId;
+  // Someone who isn't in this company can't be named in its log (nothing was changed either).
+  const subject = subjectId ? await db.employee.findUnique({ where: { id: subjectId }, select: { id: true } }) : null;
+  const who = personId(actor) ?? subject?.id;
   if (!who) return result;
   await db.auditLog.create({
     data: {
@@ -574,7 +575,8 @@ async function apply(
 
 export async function applyJoin(actor: Actor, input: JoinInput) {
   const result = await apply("jml_join", actor, input, (c) => planJoin(c, actor, input), null);
-  const created = result.ok ? await db.employee.findUnique({ where: { email: input.email.trim().toLowerCase() }, select: { id: true } }) : null;
+  const db = dbFor(actor.org.id);
+  const created = result.ok ? await db.employee.findFirst({ where: { email: input.email.trim().toLowerCase() }, select: { id: true } }) : null;
   // The joiner didn't exist when apply() ran, so an HR-made join is logged here, against them.
   if (created && isHr(actor)) {
     await db.auditLog.create({ data: { actorId: created.id, action: "jml_join:hr_sync", input: JSON.stringify(input), outcome: "SUCCESS", detail: result.changes.join("; ").slice(0, 1000) } });

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { beforeAll, describe, expect, it } from "vitest";
-import { db } from "@/lib/db";
+import { ACME, db } from "./acme";
 import { loadUser, type CurrentUser } from "@/lib/auth/load-user";
 import { runTool } from "@/lib/agent/run-tool";
 import { applyLeave, applyMove } from "@/lib/jml";
@@ -14,7 +14,7 @@ async function person(departmentId: string, role: Role = "EMPLOYEE", managerId: 
   await db.employee.create({ data: { id, name: `Test ${id.slice(0, 6)}`, email: `${id}@acme.test`, title: "Tester", role, location: "LONDON", departmentId, managerId } });
   return as(id);
 }
-beforeAll(async () => { meera = (await loadUser({ email: "meera.iyer@acme.test" }))!; });
+beforeAll(async () => { meera = (await loadUser({ orgId: ACME, email: "meera.iyer@acme.test" }))!; });
 
 const VSCODE = { type: "REQUEST", title: "Install VS Code", description: "VS Code on the laptop", reason: "Edit web templates", category: "SOFTWARE" };
 async function team() {
@@ -39,14 +39,14 @@ describe("a request for something new", () => {
     expect(ticketStatus(t).text).toBe(`Waiting for ${boss.name}`);
     expect(ids(await ticketsToApprove(boss))).toContain(t.id);
     // IT doesn't see it, and can't act on it, before the manager has said yes.
-    expect(ids(await ticketsToDo())).not.toContain(t.id);
+    expect(ids(await ticketsToDo(meera))).not.toContain(t.id);
     for (const action of ["START", "DONE", "NO"] as const) expect((await workTicket(meera, t.id, action, "because")).message).toMatch(/waiting for the manager/);
 
     expect((await decideTicket(boss, t.id, "APPROVE")).ok).toBe(true);
     expect(await lastNote(rep)).toMatch(/approved your ticket.*The IT team has it now/);
     expect(ids(await ticketsToApprove(boss))).not.toContain(t.id);
     expect(ids(await ticketsDecidedBy(boss))).toContain(t.id);
-    expect(ids(await ticketsToDo())).toContain(t.id);
+    expect(ids(await ticketsToDo(meera))).toContain(t.id);
 
     expect((await workTicket(meera, t.id, "DONE")).ok).toBe(true);
     expect(await fresh(t.id)).toMatchObject({ status: "CLOSED", closedAs: null, assigneeId: meera.id });

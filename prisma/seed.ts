@@ -1,14 +1,15 @@
-// Seeds a fictional 100-person company: "Acme Corp" (emails end in @acme.test).
+// Seeds two fictional companies: "Acme Corp" (100 people, @acme.test) and, from seed-globex.ts, a small
+// second one that shows and tests that companies are kept apart.
 // Deterministic: the same data every run, so demos and evals are repeatable.
-// Run with: pnpm db:seed   (it wipes and refills every table)
+// Run with: pnpm db:seed                (it wipes and refills every table, for every company)
+//           npx tsx prisma/seed.ts --globex-only  (only refills Globex; Acme is left as it is)
 
-import { config } from "dotenv";
+import "dotenv/config"; // first: the database client reads DATABASE_URL as soon as it loads
 import { fakerEN_GB, fakerEN_IN, fakerEN_US, type Faker } from "@faker-js/faker";
-import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
-import { PrismaClient } from "../src/generated/prisma/client";
+import { allCompaniesDb, dbFor } from "../src/lib/db";
+import { seedGlobex, wipe } from "./seed-globex";
 
-config({ path: ".env" });
-const db = new PrismaClient({ adapter: new PrismaBetterSqlite3({ url: process.env.DATABASE_URL! }) });
+const db = dbFor("acme");
 
 const SEED = 42;
 for (const f of [fakerEN_IN, fakerEN_GB, fakerEN_US]) f.seed(SEED);
@@ -103,22 +104,16 @@ const addYears = (d: Date, y: number) => new Date(d.getFullYear() + y, d.getMont
 // ---------------------------------------------------------------- Main
 
 async function main() {
-  // Wipe in dependency order.
-  await db.notification.deleteMany();
-  await db.roleHistory.deleteMany();
-  await db.message.deleteMany();
-  await db.conversation.deleteMany();
-  await db.auditLog.deleteMany();
-  await db.approval.deleteMany();
-  await db.grant.deleteMany();
-  await db.ticket.deleteMany();
-  await db.device.deleteMany();
-  await db.appDepartment.deleteMany();
-  await db.app.deleteMany();
-  await db.employee.updateMany({ data: { managerId: null } });
-  await db.employee.deleteMany();
-  await db.department.deleteMany();
+  if (process.argv.includes("--globex-only")) return seedGlobex();
 
+  // Every company, not only the ones seeded here. Help articles stay: they cost money to import.
+  for (const { id } of await allCompaniesDb.organization.findMany()) await wipe(id);
+  await allCompaniesDb.organization.upsert({ where: { id: "acme" }, create: { id: "acme", name: "Acme Corp" }, update: { name: "Acme Corp" } });
+  await seedAcme();
+  await seedGlobex();
+}
+
+async function seedAcme() {
   await db.department.createMany({ data: DEPARTMENTS.map(({ id, name }) => ({ id, name })) });
 
   // Apps and their department policies.
@@ -126,9 +121,9 @@ async function main() {
     await db.app.create({
       data: {
         id: a.id, name: a.name, description: a.description, risk: a.risk, allStaff: a.allStaff, needsInstall: INSTALLED.has(a.id),
-        departments: { create: a.depts.map((departmentId) => ({ departmentId })) },
       },
     });
+    await db.appDepartment.createMany({ data: a.depts.map((departmentId) => ({ appId: a.id, departmentId })) });
   }
 
   // Employees: per department a head, (Engineering) team leads, then staff.
@@ -293,4 +288,4 @@ main()
     console.error(e);
     process.exitCode = 1;
   })
-  .finally(() => db.$disconnect());
+  .finally(() => allCompaniesDb.$disconnect());

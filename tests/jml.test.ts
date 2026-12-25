@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
-import { db } from "@/lib/db";
+import { ACME, db } from "./acme";
 import { loadUser, type CurrentUser } from "@/lib/auth/load-user";
 import { applyJoin, applyLeave, applyMove, planMove } from "@/lib/jml";
 import type { Role } from "@/lib/domain";
@@ -8,8 +8,8 @@ import type { Role } from "@/lib/domain";
 // Every test builds its own small team, so the seeded demo company stays as it is.
 let meera: CurrentUser, rahul: CurrentUser;
 beforeAll(async () => {
-  meera = (await loadUser({ email: "meera.iyer@acme.test" }))!;
-  rahul = (await loadUser({ email: "rahul.verma@acme.test" }))!;
+  meera = (await loadUser({ orgId: ACME, email: "meera.iyer@acme.test" }))!;
+  rahul = (await loadUser({ orgId: ACME, email: "rahul.verma@acme.test" }))!;
 });
 
 async function person(departmentId: string, role: Role, managerId: string | null, title = "Developer", appIds: string[] = []) {
@@ -46,7 +46,7 @@ describe("joiner", () => {
     const email = `new.${randomUUID().slice(0, 8)}@acme.test`;
     const r = await applyJoin(meera, { name: "Nisha Rao", email, title: "Developer", role: "EMPLOYEE", departmentId: "ENG", managerId: lead, location: "BANGALORE" });
     expect(r.ok).toBe(true);
-    const nisha = await db.employee.findUniqueOrThrow({ where: { email } });
+    const nisha = await db.employee.findFirstOrThrow({ where: { email } });
     expect(nisha.managerId).toBe(lead);
     // All-staff apps + Engineering's low-risk app; GitHub (medium) and AWS (high) still need approval.
     expect(await appsOf(nisha.id)).toEqual(["jira", "notion", "slack", "zoom"]);

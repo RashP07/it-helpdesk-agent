@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { db } from "@/lib/db";
+import { dbFor } from "@/lib/db";
 import { defineTool } from "../types";
 
 export const checkMyDevices = defineTool({
@@ -7,7 +7,7 @@ export const checkMyDevices = defineTool({
   description: "List the signed-in employee's company devices with model, serial number and warranty status.",
   input: z.object({}),
   async run(_input, { user }) {
-    const devices = await db.device.findMany({ where: { ownerId: user.id }, orderBy: { type: "asc" } });
+    const devices = await dbFor(user.org.id).device.findMany({ where: { ownerId: user.id }, orderBy: { type: "asc" } });
     const now = Date.now();
     const rows = devices.map((d) => {
       const days = Math.ceil((d.warrantyEndsAt.getTime() - now) / 864e5);

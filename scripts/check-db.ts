@@ -1,14 +1,17 @@
 // Prints a quick summary of the seeded company, to check the data looks right.
 // Run with: pnpm db:check
 
-import { config } from "dotenv";
-import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
-import { PrismaClient } from "../src/generated/prisma/client";
+import "dotenv/config"; // first: the database client reads DATABASE_URL as soon as it loads
+import { allCompaniesDb, dbFor } from "../src/lib/db";
 
-config({ path: ".env" });
-const db = new PrismaClient({ adapter: new PrismaBetterSqlite3({ url: process.env.DATABASE_URL! }) });
+const db = dbFor("acme");
 
 async function main() {
+  console.log("\n== Companies");
+  for (const o of await allCompaniesDb.organization.findMany({ orderBy: { name: "asc" }, include: { _count: { select: { employees: true, tickets: true, docChunks: true } } } })) {
+    console.log(`  ${o.name.padEnd(12)} ${o._count.employees} people, ${o._count.tickets} tickets, ${o._count.docChunks} help sections`);
+  }
+  console.log("\nThe rest is Acme Corp.");
   console.log("\n== Employees by department and role");
   const depts = await db.department.findMany({ include: { employees: { select: { role: true } } }, orderBy: { id: "asc" } });
   for (const d of depts) {
@@ -23,7 +26,7 @@ async function main() {
   console.log("\n== Demo users");
   const emails = ["priya.sharma@acme.test", "rahul.verma@acme.test", "arjun.mehta@acme.test", "kavya.nair@acme.test", "meera.iyer@acme.test"];
   for (const email of emails) {
-    const e = await db.employee.findUniqueOrThrow({
+    const e = await db.employee.findFirstOrThrow({
       where: { email },
       include: {
         department: true, manager: true, grants: { select: { appId: true } },
@@ -54,4 +57,4 @@ async function main() {
   console.log("  " + t.map((x) => `${x.status}: ${x._count}`).join(" · "));
 }
 
-main().finally(() => db.$disconnect());
+main().finally(() => allCompaniesDb.$disconnect());

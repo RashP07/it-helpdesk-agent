@@ -5,13 +5,16 @@
 //   Authorization: Bearer <HR_WEBHOOK_SECRET>
 //   { "event": "employee.role_changed", "email": "arjun.mehta@acme.test", "title": "Team Lead", "role": "MANAGER" }
 //
+// The secret belongs to one company (HR_WEBHOOK_ORG, default the demo company), so an event can only
+// reach that company's people, whatever email it names.
+//
 // Add "dryRun": true to get the preview without changing anything.
 
 import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import { db } from "@/lib/db";
-import { LOCATIONS, ROLES } from "@/lib/domain";
-import { HR_SYNC, applyJoin, applyLeave, applyMove, planJoin, planLeave, planMove } from "@/lib/jml";
+import { dbFor } from "@/lib/db";
+import { DEMO_ORG_ID, LOCATIONS, ROLES } from "@/lib/domain";
+import { applyJoin, applyLeave, applyMove, hrSync, planJoin, planLeave, planMove } from "@/lib/jml";
 
 const email = z.string().trim().toLowerCase().email().max(200);
 const Event = z.discriminatedUnion("event", [
@@ -43,14 +46,21 @@ function authorized(req: Request) {
 
 const reply = (status: number, body: object) => Response.json(body, { status });
 
+const orgId = () => process.env.HR_WEBHOOK_ORG || DEMO_ORG_ID;
+
 async function idOf(addr: string) {
-  return (await db.employee.findUnique({ where: { email: addr }, select: { id: true } }))?.id ?? null;
+  return (await dbFor(orgId()).employee.findFirst({ where: { email: addr }, select: { id: true } }))?.id ?? null;
 }
 
 export async function POST(req: Request) {
   const auth = authorized(req);
   if (auth === "disabled") return reply(503, { error: "HR sync is turned off. Set HR_WEBHOOK_SECRET to turn it on." });
   if (auth === "denied") return reply(401, { error: "Wrong or missing secret." });
+
+  const db = dbFor(orgId());
+  const org = await db.organization.findFirst({ select: { id: true, name: true } });
+  if (!org) return reply(503, { error: "HR sync is turned off. HR_WEBHOOK_ORG doesn't name a company." });
+  const hr = hrSync(org);
 
   let body: unknown;
   try {
@@ -72,16 +82,16 @@ export async function POST(req: Request) {
     const gone = await missing([ev.managerEmail]);
     if (gone) return reply(404, { error: `No employee with email ${gone}.` });
     const input = { name: ev.name, email: ev.email, title: ev.title, role: ev.role, departmentId: ev.department, managerId: ev.managerEmail ? await idOf(ev.managerEmail) : null, location: ev.location };
-    if (ev.dryRun) return preview(await planJoin(db, HR_SYNC, input));
-    return result(await applyJoin(HR_SYNC, input));
+    if (ev.dryRun) return preview(await planJoin(db, hr, input));
+    return result(await applyJoin(hr, input));
   }
 
   const employeeId = await idOf(ev.email);
   if (!employeeId) return reply(404, { error: `No employee with email ${ev.email}.` });
 
   if (ev.event === "employee.left") {
-    if (ev.dryRun) return preview(await planLeave(db, HR_SYNC, { employeeId }));
-    return result(await applyLeave(HR_SYNC, { employeeId }));
+    if (ev.dryRun) return preview(await planLeave(db, hr, { employeeId }));
+    return result(await applyLeave(hr, { employeeId }));
   }
 
   const gone = await missing([ev.managerEmail, ...(ev.newReportEmails ?? [])]);
@@ -96,8 +106,8 @@ export async function POST(req: Request) {
     location: ev.location,
     newReportIds: ev.newReportEmails ? ((await Promise.all(ev.newReportEmails.map(idOf))) as string[]) : undefined,
   };
-  if (ev.dryRun) return preview(await planMove(db, HR_SYNC, input));
-  return result(await applyMove(HR_SYNC, input));
+  if (ev.dryRun) return preview(await planMove(db, hr, input));
+  return result(await applyMove(hr, input));
 }
 
 function preview(p: { errors: string[]; changes: string[] }) {

@@ -6,7 +6,7 @@
 //   5. write one audit row, whatever happened
 // The LLM only proposes a call. This code decides whether and how it runs.
 
-import { db } from "@/lib/db";
+import { dbFor } from "@/lib/db";
 import { canUseTool } from "@/lib/permissions";
 import { TOOLS } from "./tools";
 import type { ToolContext, ToolResult } from "./types";
@@ -30,7 +30,7 @@ export async function rejectTool(name: string, rawArguments: string, ctx: ToolCo
  */
 async function audit(action: string, input: string, ctx: ToolContext, result: ToolResult) {
   try {
-    await db.auditLog.create({ data: { actorId: ctx.user.id, action, input, outcome: result.outcome, detail: result.message } });
+    await dbFor(ctx.user.org.id).auditLog.create({ data: { actorId: ctx.user.id, action, input, outcome: result.outcome, detail: result.message } });
   } catch (err) {
     console.error(`[audit] couldn't record "${action}":`, err instanceof Error ? err.message : err);
   }

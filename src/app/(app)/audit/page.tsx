@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { Badge, Card, CardText, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components";
-import { db } from "@/lib/db";
+import { dbFor } from "@/lib/db";
 import { requirePage } from "@/lib/auth/current-user";
 import { Loading, NoAccess, PageShell } from "../page-shell";
 
@@ -27,7 +27,7 @@ async function AuditContent() {
   const { user, allowed } = await requirePage("audit");
   if (!allowed) return <NoAccess page="the audit log" role={user.role} />;
 
-  const logs = await db.auditLog.findMany({ include: { actor: true }, orderBy: { createdAt: "desc" }, take: 100 });
+  const logs = await dbFor(user.org.id).auditLog.findMany({ include: { actor: true }, orderBy: { createdAt: "desc" }, take: 100 });
 
   if (logs.length === 0) {
     return <Card empty><CardText>No events yet. Every tool call the agent makes is recorded here.</CardText></Card>;

@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Badge, Callout, Card, KeyValue, KeyValueItem } from "@/components";
-import { db } from "@/lib/db";
+import { dbFor, type OrgDb } from "@/lib/db";
 import { requirePage } from "@/lib/auth/current-user";
 import type { Location, Role } from "@/lib/domain";
 import { Loading, NoAccess, PageShell } from "../../page-shell";
@@ -26,6 +26,7 @@ async function PersonContent({ params }: Props) {
   if (!allowed) return <PageShell title="Person"><NoAccess page="People" role={user.role} /></PageShell>;
 
   const { id } = await params;
+  const db = dbFor(user.org.id); // someone in another company is a 404
   const p = await db.employee.findUnique({
     where: { id },
     include: {
@@ -40,7 +41,7 @@ async function PersonContent({ params }: Props) {
   });
   if (!p) notFound();
   const self = p.id === user.id;
-  const options = p.active && !self ? await formOptions() : null;
+  const options = p.active && !self ? await formOptions(user) : null;
 
   return (
     <PageShell title={p.name}>
@@ -72,7 +73,7 @@ async function PersonContent({ params }: Props) {
         </KeyValue>
       </Card>
 
-      <History rows={p.roleHistory} />
+      <History db={db} rows={p.roleHistory} />
 
       {!p.active ? (
         <Callout tone="neutral" title={`${p.name} has left`}>Their sign-in is blocked and their access was removed.</Callout>
@@ -109,7 +110,7 @@ type HistoryRow = {
 const ROLE_NAME: Record<string, string> = { EMPLOYEE: "Employee", MANAGER: "Manager", IT_ADMIN: "IT admin" };
 
 /** Job history, newest first: what changed, when, and who changed it. */
-async function History({ rows }: { rows: HistoryRow[] }) {
+async function History({ db, rows }: { db: OrgDb; rows: HistoryRow[] }) {
   if (!rows.length) return null;
   const ids = [...new Set(rows.flatMap((r) => [r.oldManagerId, r.newManagerId]).filter(Boolean))] as string[];
   const [people, depts] = await Promise.all([

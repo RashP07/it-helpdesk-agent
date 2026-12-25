@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { db } from "@/lib/db";
+import { ACME, db } from "./acme";
 import { loadUser, type CurrentUser } from "@/lib/auth/load-user";
 import { runTool } from "@/lib/agent/run-tool";
 import { applyLeave, applyMove } from "@/lib/jml";
@@ -11,7 +11,7 @@ import type { Role } from "@/lib/domain";
 
 let meera: CurrentUser;
 beforeAll(async () => {
-  meera = (await loadUser({ email: "meera.iyer@acme.test" }))!;
+  meera = (await loadUser({ orgId: ACME, email: "meera.iyer@acme.test" }))!;
 });
 
 async function person(departmentId: string, role: Role, managerId: string | null) {
@@ -21,7 +21,7 @@ async function person(departmentId: string, role: Role, managerId: string | null
   });
   return id;
 }
-const as = async (id: string) => (await loadUser({ email: `${id}@acme.test` }))!;
+const as = async (id: string) => (await loadUser({ orgId: ACME, email: `${id}@acme.test` }))!;
 
 describe("things happening at the same moment", () => {
   it("two requests for the same app create only one waiting request (#7)", async () => {

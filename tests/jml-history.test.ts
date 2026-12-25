@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
-import { db } from "@/lib/db";
+import { ACME, db } from "./acme";
 import { loadUser, type CurrentUser } from "@/lib/auth/load-user";
 import { decide } from "@/lib/approvals";
 import { applyLeave, applyMove } from "@/lib/jml";
@@ -13,7 +13,7 @@ import type { Role } from "@/lib/domain";
 let meera: CurrentUser;
 const SECRET = "test-secret-not-real-0123456789";
 beforeAll(async () => {
-  meera = (await loadUser({ email: "meera.iyer@acme.test" }))!;
+  meera = (await loadUser({ orgId: ACME, email: "meera.iyer@acme.test" }))!;
   process.env.HR_WEBHOOK_SECRET = SECRET;
 });
 afterAll(() => {
@@ -140,12 +140,12 @@ describe("HR webhook", () => {
     const email = `${randomUUID()}@acme.test`;
     const joined = await hr({ event: "employee.joined", name: "Nisha Rao", email, title: "Recruiter", department: "HR", location: "LONDON" });
     expect(joined.status).toBe(200);
-    const n = await db.employee.findUniqueOrThrow({ where: { email } });
+    const n = await db.employee.findFirstOrThrow({ where: { email } });
     expect((await db.grant.findMany({ where: { employeeId: n.id } })).length).toBeGreaterThan(0);
     expect(await db.auditLog.findFirst({ where: { actorId: n.id, action: "jml_join:hr_sync" } })).not.toBeNull();
 
     expect((await hr({ event: "employee.left", email })).status).toBe(200);
-    expect(await loadUser({ email })).toBeNull();
+    expect(await loadUser({ orgId: ACME, email })).toBeNull();
     expect((await hr({ event: "employee.left", email })).status).toBe(422); // already left
   });
 });

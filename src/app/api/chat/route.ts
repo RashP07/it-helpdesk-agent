@@ -41,18 +41,18 @@ export async function POST(request: Request) {
     if (!user) return Response.json({ error: "Not signed in." }, { status: 401 });
 
     let conversationId = parsed.data.conversationId;
-    if (conversationId && !(await getConversation(user.id, conversationId))) {
+    if (conversationId && !(await getConversation(user, conversationId))) {
       return Response.json({ error: "Conversation not found." }, { status: 404 });
     }
 
-    limit = await checkChatLimit(user.id);
+    limit = await checkChatLimit(user);
     if (!limit.ok) {
       return Response.json({ error: limit.message }, { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds) } });
     }
 
-    conversationId ??= (await startConversation(user.id, message)).id;
-    await saveUserMessage(conversationId, message);
-    history = await modelHistory(conversationId);
+    conversationId ??= (await startConversation(user, message)).id;
+    await saveUserMessage(user, conversationId, message);
+    history = await modelHistory(user, conversationId);
     id = conversationId;
   } catch (err) {
     console.error("[chat] database error before the agent ran:", err instanceof Error ? err.message : err);
@@ -73,7 +73,7 @@ export async function POST(request: Request) {
         // Show the reply first: if saving it fails, the person still sees what happened.
         send({ type: "reply", text: result.reply });
         try {
-          await saveAgentTurn(id, result.steps, result.reply);
+          await saveAgentTurn(agentUser, id, result.steps, result.reply);
         } catch (err) {
           console.error("[chat] couldn't save the reply:", err instanceof Error ? err.message : err);
           send({ type: "error", message: "This reply couldn't be saved to your chat history, but anything listed above did happen." });

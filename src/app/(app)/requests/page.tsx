@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { Badge, Card, CardText, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components";
-import { db } from "@/lib/db";
+import { dbFor } from "@/lib/db";
 import { requirePage } from "@/lib/auth/current-user";
 import { statusText, stepOf } from "@/lib/approvals";
 import { ticketStatus } from "@/lib/tickets";
@@ -27,6 +27,7 @@ async function RequestsContent() {
   const { user, allowed } = await requirePage("requests");
   if (!allowed) return <NoAccess page="My requests" role={user.role} />;
 
+  const db = dbFor(user.org.id);
   // Only what this person asked for. Nobody sees anyone else's requests or tickets here.
   const [access, tickets] = await Promise.all([
     db.approval.findMany({

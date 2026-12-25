@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { db, isUniqueClash } from "@/lib/db";
+import { dbFor, isUniqueClash } from "@/lib/db";
 import { decideAccess } from "@/lib/permissions";
 import type { Risk } from "@/lib/domain";
 import { statusText } from "@/lib/approvals";
@@ -18,6 +18,7 @@ export const listApps = defineTool({
   description: "List the company's apps and, for each, whether the employee has it, can request it (and what approval it needs), or can't get it.",
   input: z.object({}),
   async run(_input, { user }) {
+    const db = dbFor(user.org.id);
     const [apps, grants, installs] = await Promise.all([
       db.app.findMany({ include: { departments: true }, orderBy: { name: "asc" } }),
       db.grant.findMany({ where: { employeeId: user.id }, select: { appId: true } }),
@@ -47,7 +48,8 @@ export const requestAccess = defineTool({
     reason: z.string().min(3).max(500).describe("The employee's business reason"),
   }),
   async run({ app: appQuery, reason }, { user }) {
-    const app = await findApp(appQuery);
+    const db = dbFor(user.org.id);
+    const app = await findApp(user, appQuery);
     if (!app) return { outcome: "ERROR", message: `No app called "${appQuery}". Use list_apps to see the options.` };
 
     const [grant, pending] = await Promise.all([
@@ -134,7 +136,7 @@ export const listMyRequests = defineTool({
   description: "List the signed-in employee's own access requests and their status (waiting, approved, denied) who decides, and whether IT has installed the app.",
   input: z.object({}),
   async run(_input, { user }) {
-    const requests = await db.approval.findMany({
+    const requests = await dbFor(user.org.id).approval.findMany({
       where: { requesterId: user.id },
       include: { app: true, approver: true, managerApprovedBy: true, decidedBy: true, installTicket: true },
       orderBy: { createdAt: "desc" },

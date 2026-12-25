@@ -21,11 +21,26 @@ GitHub runs the same five on every push and pull request (`.github/workflows/che
 | Command | What it does |
 |---|---|
 | `pnpm db:migrate` | Apply schema changes (creates a new migration) |
-| `pnpm db:seed` | Wipe and reload the fictional company (same data every run) |
+| `pnpm db:seed` | Wipe and reload both fictional companies, Acme and Globex (same data every run) |
+| `npx tsx prisma/seed.ts --globex-only` | Reload only Globex; Acme's chats and tickets stay |
 | `pnpm db:check` | Print a summary of the data: departments, demo users, policies |
 | `pnpm db:studio` | Open Prisma Studio to browse the tables |
 | `pnpm db:reset` | Drop everything, re-run migrations, the seed and the help-article import |
-| `pnpm docs:ingest` | Re-import `docs/kb/*.md` after editing an article. Front matter `roles:` says who may read it (`all`, or e.g. `MANAGER, IT_ADMIN`) |
+| `pnpm docs:ingest` | Re-import the articles (`docs/kb/` for Acme, `docs/kb-globex/` for Globex) after editing an article. Front matter `roles:` says who may read it (`all`, or e.g. `MANAGER, IT_ADMIN`) |
+
+## Two companies, kept apart
+
+Every row belongs to a company (`orgId`). App code reaches the database only through `dbFor(user.org.id)` in `src/lib/db.ts`, which:
+
+- limits every read, change and delete to that company, also inside transactions
+- stamps every new row with it, and refuses to move a row to another company
+- refuses raw SQL and writes nested inside other writes, because those could go around the limit
+
+The company comes from the signed-in person's own record. A person, ticket or request from another company is "not found", the same answer as for an id that doesn't exist. Behind that, every link between two tables includes the company, so the database refuses a link across companies. `allCompaniesDb` has no limit; lint allows it only for sign-in.
+
+This is one lock in code. A second one inside the database (Postgres row-level security) comes with the move to Postgres. **Until then, don't put real customer data in.** The offices are still a fixed list in `src/lib/domain.ts`, the same for every company.
+
+Adding a table: give it `orgId`, relations that include it, and a row in `prisma/seed-globex.ts`. `tests/isolation.test.ts` finds it in the schema and tests it.
 
 ## Chat with the agent in the terminal
 
@@ -50,7 +65,7 @@ Every call goes through `src/lib/agent/run-tool.ts` (check input → check role 
 ## Evals: does the agent still behave?
 
 ```bash
-pnpm eval                 # 61 conversations against the real model (~4 min, ~$0.01)
+pnpm eval                 # 69 conversations against the real model (~4 min, ~$0.01)
 pnpm eval --repeat 3      # run each 3 times: models vary, this finds flaky cases
 pnpm eval --only docs     # just one category or case
 ```
@@ -59,7 +74,7 @@ Each case in `evals/cases.ts` is a short conversation plus checks written in cod
 
 ## Limits and outages
 
-- **Rate limit:** 20 chat messages per person per hour, and 300 for everyone together (the demo lets anyone sign in as anyone). Change them with `RATE_LIMIT_PER_HOUR` and `RATE_LIMIT_TOTAL_PER_HOUR`. People see how long to wait, and a warning when they're nearly out.
+- **Rate limit:** 20 chat messages per person per hour, and 300 for each company together (the demo lets anyone sign in as anyone). Change them with `RATE_LIMIT_PER_HOUR` and `RATE_LIMIT_TOTAL_PER_HOUR`. People see how long to wait, and a warning when they're nearly out.
 - **AI service down or slow:** each call gives up after 30 seconds (one retry). People get a plain message for the cause (busy, unreachable, too slow, or a setup problem). If the AI fails after a tool already ran, the reply lists what was done, so nobody wonders whether their request went through. After 20 seconds the chat says it's taking longer than usual.
 - **Database down:** the chat says so instead of failing silently, and pages show a "couldn't load" message with Try again.
 - **Two models:** simple questions use `LLM_MODEL`. Long, multi-part or struggling conversations use `LLM_MODEL_STRONG`, if you set one; leave it empty to use one model for everything.
@@ -70,7 +85,7 @@ IT admins (e.g. Meera) get a **People** page. From there they can add a new join
 
 Each change also writes a **job history** row (before and after, who made it, from where), shown on the person's page, and **notifies** everyone affected: the person, their new team, and anyone whose request moved. Notifications show under **Updates** on My requests, with a count in the sidebar. Approving or denying a request notifies the requester too.
 
-**HR webhook.** `POST /api/hr-webhook` lets a simulated HR system send the same changes. It's off until you set `HR_WEBHOOK_SECRET` in `.env` (any long random string). Add `"dryRun": true` to see the preview without changing anything:
+**HR webhook.** `POST /api/hr-webhook` lets a simulated HR system send the same changes. It's off until you set `HR_WEBHOOK_SECRET` in `.env` (any long random string). The secret belongs to one company, Acme unless `HR_WEBHOOK_ORG` says otherwise, so its events can't reach anyone else's people. Add `"dryRun": true` to see the preview without changing anything:
 
 ```bash
 curl -X POST http://localhost:3000/api/hr-webhook \
@@ -99,14 +114,15 @@ src/
 └── lib/
     ├── agent/           the agent loop, the tool gate (run-tool.ts), the prompt, model routing
     │   └── tools/       what the agent can do: apps, tickets, devices, help articles…
+    ├── db.ts            one company's database: dbFor(user.org.id)
     ├── permissions.ts   every rule about who may do what
     ├── approvals.ts     two-step approvals
     ├── tickets.ts       IT tickets, including "install this app"
     ├── jml.ts           joiners, movers and leavers
     ├── docs/            help-article search
     └── llm.ts           the only file that talks to the AI provider
-prisma/                  database schema, migrations and the fictional company
-docs/kb/                 the help articles the agent may quote
+prisma/                  database schema, migrations and the two fictional companies
+docs/kb/, kb-globex/     the help articles the agent may quote
 evals/                   test conversations and their checks
 tests/                   unit tests
 ```

@@ -10,7 +10,7 @@
 // Every decision is re-checked here, whatever the page showed: right person, right step,
 // not your own request, requester still active and still eligible. One audit row per attempt.
 
-import { db } from "@/lib/db";
+import { dbFor } from "@/lib/db";
 import type { CurrentUser } from "@/lib/auth/load-user";
 import type { AuditOutcome, Risk } from "@/lib/domain";
 import { notify } from "@/lib/notify";
@@ -47,6 +47,7 @@ const withPeople = { requester: true, app: true, approver: true, managerApproved
 
 /** Requests waiting for this person: their reports' requests, and (IT admins) high-risk requests at the IT step. */
 export async function pendingFor(user: CurrentUser) {
+  const db = dbFor(user.org.id);
   const managerStep = db.approval.findMany({
     where: { approverId: user.id, status: "PENDING", managerApprovedAt: null },
     include: withPeople,
@@ -72,7 +73,7 @@ export async function pendingFor(user: CurrentUser) {
 
 /** Requests this person has acted on, newest first. */
 export function decidedBy(user: CurrentUser, take = 20) {
-  return db.approval.findMany({
+  return dbFor(user.org.id).approval.findMany({
     where: { OR: [{ decidedById: user.id }, { managerApprovedById: user.id }] },
     include: withPeople,
     orderBy: { createdAt: "desc" },
@@ -88,7 +89,7 @@ export async function decide(
   note?: string,
 ): Promise<DecisionResult> {
   const result = await check(actor, approvalId, decision, note?.trim());
-  await db.auditLog.create({
+  await dbFor(actor.org.id).auditLog.create({
     data: {
       actorId: actor.id,
       action: decision === "APPROVE" ? "approve_request" : "deny_request",
@@ -108,6 +109,8 @@ async function check(
 ): Promise<{ outcome: AuditOutcome; message: string }> {
   const refuse = (message: string) => ({ outcome: "DENIED_BY_POLICY" as const, message });
 
+  // Another company's request isn't found at all, so it looks the same as one that doesn't exist.
+  const db = dbFor(actor.org.id);
   const a = await db.approval.findUnique({
     where: { id: approvalId },
     include: { requester: true, app: { include: { departments: true } } },
@@ -135,7 +138,7 @@ async function check(
       data: { status: "DENIED", decidedById: actor.id, decidedAt: new Date(), decisionNote: note },
     });
     if (done.count !== 1) return refuse("Someone else decided this request a moment ago. Refresh to see it.");
-    await notify(a.requesterId, `${actor.name} denied your ${appName} request: ${note}`);
+    await notify(db, a.requesterId, `${actor.name} denied your ${appName} request: ${note}`);
     return { outcome: "DENIED", message: `Denied ${appName} for ${who}.` };
   }
 
@@ -154,7 +157,7 @@ async function check(
       data: { managerApprovedById: actor.id, managerApprovedAt: new Date() },
     });
     if (done.count !== 1) return refuse("Someone else decided this request a moment ago. Refresh to see it.");
-    await notify(a.requesterId, `${actor.name} approved your ${appName} request. It's high risk, so an IT admin reviews it next.`);
+    await notify(db, a.requesterId, `${actor.name} approved your ${appName} request. It's high risk, so an IT admin reviews it next.`);
     return { outcome: "PENDING_APPROVAL", message: `Approved ${appName} for ${who}. It's high risk, so an IT admin reviews it next.` };
   }
 
@@ -179,9 +182,9 @@ async function check(
   if (!granted) return refuse("Someone else decided this request a moment ago. Refresh to see it.");
   if (granted.install) {
     const n = granted.install.number;
-    await notify(a.requesterId, `${actor.name} approved your ${appName} request. IT will install it on your laptop next (ticket #${n}).`);
+    await notify(db, a.requesterId, `${actor.name} approved your ${appName} request. IT will install it on your laptop next (ticket #${n}).`);
     return { outcome: "APPROVED", message: `Approved ${appName} for ${who}. IT installs it next (ticket #${n}).` };
   }
-  await notify(a.requesterId, `${actor.name} approved your ${appName} request. You now have access.`);
+  await notify(db, a.requesterId, `${actor.name} approved your ${appName} request. You now have access.`);
   return { outcome: "APPROVED", message: `Approved: ${who} now has access to ${appName}.` };
 }
