@@ -12,7 +12,7 @@ export type SavedStep = { tool: string; outcome: AuditOutcome; message: string }
 
 export type ChatItem =
   | { id: string; role: "user"; text: string }
-  | { id: string; role: "agent"; text: string; steps: SavedStep[] };
+  | { id: string; role: "agent"; text: string; steps: SavedStep[]; vote?: string | null };
 
 /** The person's own conversations, newest first. Never anyone else's. */
 export function listConversations(user: CurrentUser) {
@@ -28,19 +28,19 @@ export function listConversations(user: CurrentUser) {
 export async function getConversation(user: CurrentUser, id: string) {
   return dbFor(user.org.id).conversation.findFirst({
     where: { id, employeeId: user.id },
-    include: { messages: { orderBy: { createdAt: "asc" } } },
+    include: { messages: { orderBy: { createdAt: "asc" }, include: { feedback: { select: { vote: true } } } } },
   });
 }
 
 /** Saved rows → what the chat screen shows: tool rows are folded into the agent reply that follows them. */
-export function toChatItems(messages: { id: string; role: string; content: string }[]): ChatItem[] {
+export function toChatItems(messages: { id: string; role: string; content: string; feedback?: { vote: string } | null }[]): ChatItem[] {
   const items: ChatItem[] = [];
   let pending: SavedStep[] = [];
   for (const m of messages) {
     if (m.role === "user") items.push({ id: m.id, role: "user", text: m.content });
     else if (m.role === "tool") pending.push(JSON.parse(m.content) as SavedStep);
     else if (m.role === "assistant") {
-      items.push({ id: m.id, role: "agent", text: m.content, steps: pending });
+      items.push({ id: m.id, role: "agent", text: m.content, steps: pending, vote: m.feedback?.vote ?? null });
       pending = [];
     }
   }
@@ -66,13 +66,14 @@ export function saveUserMessage(user: CurrentUser, conversationId: string, text:
   return dbFor(user.org.id).message.create({ data: { conversationId, role: "user", content: text } });
 }
 
-/** Saves the tool steps, then the reply, and bumps the conversation to the top of the list. */
+/** Saves the tool steps, then the reply, and bumps the conversation to the top of the list. Returns the reply's id. */
 export async function saveAgentTurn(user: CurrentUser, conversationId: string, steps: ToolStep[], reply: string) {
   const db = dbFor(user.org.id);
   for (const s of steps) {
     const saved: SavedStep = { tool: s.tool, outcome: s.result.outcome, message: s.result.message };
     await db.message.create({ data: { conversationId, role: "tool", content: JSON.stringify(saved) } });
   }
-  await db.message.create({ data: { conversationId, role: "assistant", content: reply } });
+  const { id } = await db.message.create({ data: { conversationId, role: "assistant", content: reply } });
   await db.conversation.update({ where: { id: conversationId }, data: { updatedAt: new Date() } });
+  return id;
 }

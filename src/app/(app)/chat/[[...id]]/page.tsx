@@ -31,7 +31,7 @@ async function ChatContent({ params }: Props) {
   const conversations = await listConversations(user);
 
   return (
-    <div className="flex min-h-0 flex-1 md:h-dvh">
+    <div className="flex min-h-0 flex-1 md:h-dvh md:flex-none">
       <ConversationList
         currentId={conversationId}
         conversations={conversations.map((c) => ({ id: c.id, title: c.title ?? "New chat", updatedAt: c.updatedAt.toISOString() }))}

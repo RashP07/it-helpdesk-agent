@@ -6,6 +6,7 @@
 //                                                      ─manager denies→ CLOSED
 //   Then IT:                         OPEN ─start→ IN_PROGRESS ─done→ CLOSED
 //                                    either one ─deny / can't do it (with a reason)→ CLOSED
+//                                    CLOSED ─it still doesn't work (feedback.ts)→ OPEN
 //
 // Every ticket with IT has a time limit (ticket-clock.ts). IT can put one on hold, with a reason the requester
 // sees, and can change its priority: the agent only guesses it from what the employee said.
@@ -167,6 +168,23 @@ async function decideStep(db: OrgTx, actor: CurrentUser, ticketId: string, decis
     : { outcome: "DENIED", message: `Denied ${what} for ${t.requester.name}.`, tell: { id: t.requesterId, text: `${actor.name} denied your ${what}: ${note}` } };
 }
 
+/** Back to IT with a new time limit, because the person says it isn't solved. Returns why not, or null. */
+export async function reopenTicket(db: OrgTx, ticketId: string): Promise<string | null> {
+  const t = await db.ticket.findUniqueOrThrow({ where: { id: ticketId }, include: { requester: true, installApp: true } });
+  const gone = "it can't be opened again";
+  if (!(await db.ticket.count({ where: { id: ticketId, ...ANSWERED_BY_IT } }))) return `Ticket #${t.number} isn't closed by IT, so ${gone}.`;
+  if (!t.requester.active) return `${t.requester.name} doesn't work here now, so ${gone}.`;
+  if (t.installAppId) {
+    if (!(await db.grant.count({ where: { employeeId: t.requesterId, appId: t.installAppId } }))) return `${t.requester.name} no longer has access to ${t.installApp!.name}, so ${gone}. They can ask for the app again.`;
+    const other = await openInstall(db, t.requesterId, t.installAppId);
+    if (other) return `Ticket #${other.number} is already open for the same install.`;
+  }
+  // The day it was needed by has passed, so the usual limit counts.
+  const fresh = { status: "OPEN", resolvedAt: null, closedAs: null, closeNote: null, pausedAt: null, pauseNote: null, pausedMins: 0, pausedAll: 0, neededBy: null };
+  const { count } = await db.ticket.updateMany({ where: { id: t.id, status: t.status, resolvedAt: t.resolvedAt }, data: { ...fresh, ...startClock(await loadRules(db), { priority: t.priority }) } });
+  return count === 1 ? null : `Someone else changed ticket #${t.number} a moment ago. Refresh to see it.`;
+}
+
 type Outcome = { outcome: AuditOutcome; message: string; tell?: { id: string; text: string } };
 const refuse = (message: string): Outcome => ({ outcome: "DENIED_BY_POLICY", message });
 function badReason(note: string | undefined) {
@@ -301,7 +319,7 @@ async function work(
     return {
       outcome: "SUCCESS",
       message: app ? `${app} is installed for ${who}. Ticket #${t.number} is closed.` : `Ticket #${t.number} is done and closed.`,
-      tell: { id: t.requesterId, text: app ? `${app} is installed on your laptop. ${actor.name} closed ticket #${t.number}.` : `${actor.name} finished your ticket #${t.number}: ${t.title}.` },
+      tell: { id: t.requesterId, text: app ? `${app} is installed on your laptop. ${actor.name} closed ticket #${t.number}.` : `${actor.name} finished your ticket #${t.number}: ${t.title}. Did it help? Tell IT under Tickets on this page.` },
     };
   }
 

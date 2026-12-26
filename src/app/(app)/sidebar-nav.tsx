@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BookOpenTextIcon, ChatCircleDotsIcon, CheckSquareOffsetIcon, GearIcon, HouseIcon, LaptopIcon, ListMagnifyingGlassIcon, TicketIcon, TrayIcon, UsersThreeIcon } from "@phosphor-icons/react";
+import { BookOpenTextIcon, ChatCircleDotsIcon, CheckSquareOffsetIcon, GearIcon, HouseIcon, LaptopIcon, ListMagnifyingGlassIcon, ThumbsUpIcon, TicketIcon, TrayIcon, UsersThreeIcon } from "@phosphor-icons/react";
 import { NavGroup, NavItem } from "@/components";
 import type { PageId } from "@/lib/permissions";
 
@@ -12,6 +12,7 @@ const ICONS: Record<PageId, React.ReactNode> = {
   requests: <TrayIcon />,
   approvals: <CheckSquareOffsetIcon />,
   tickets: <TicketIcon />,
+  feedback: <ThumbsUpIcon />,
   people: <UsersThreeIcon />,
   devices: <LaptopIcon />,
   articles: <BookOpenTextIcon />,
@@ -30,7 +31,7 @@ export function SidebarNav({ items }: { items: { id: PageId; label: string; href
             icon={ICONS[item.id]}
             current={pathname.startsWith(item.href)}
             render={<Link href={item.href} />}
-            meta={item.count ? <span aria-label={`${item.count} ${item.id === "tickets" ? "to do" : "new"}`}>{item.count}</span> : undefined}
+            meta={item.count ? <span aria-label={`${item.count} ${item.id === "tickets" || item.id === "feedback" ? "to do" : "new"}`}>{item.count}</span> : undefined}
           >
             {item.label}
           </NavItem>

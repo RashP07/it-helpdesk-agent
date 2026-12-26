@@ -166,6 +166,17 @@ Set by a company admin under **Settings**: working days and hours, holidays, and
 
 The sums are in `src/lib/work-time.ts`, the rules in `src/lib/ticket-clock.ts`. Not possible yet: different hours on different days, lunch breaks, night shifts past midnight, and holidays for one office only.
 
+## Feedback
+
+- Under every saved answer in the chat there's a thumbs up and a thumbs down. A bad vote asks what was wrong and says who will see it **before** anything is sent.
+- **Chats stay private.** IT sees the one question and answer, and the articles the agent read. A good vote is only counted.
+- Someone can rate their ticket on **My requests** for 30 days after IT closed it. Not if the manager refused it, if it was cancelled, or if they worked on it themselves.
+- IT admins work through the bad ones under **Feedback**: improve or write an article and mark it as fixed, open the ticket again with a new time limit, or mark it as read. They can write a reply.
+- Changing a vote puts it back on IT's list. Taking it back removes it.
+- Votes aren't in the audit log; what IT does with them is. Comments never reach the AI model.
+
+The rules are in `src/lib/feedback.ts`.
+
 ## Demo video and screenshots
 
 ```bash
@@ -191,6 +202,7 @@ src/
     ├── tickets.ts       IT tickets, including "install this app"
     ├── jml.ts           joiners, movers and leavers
     ├── ticket-clock.ts  time limits on tickets
+    ├── feedback.ts      ratings of answers and tickets
     ├── work-time.ts     working hours and holidays
     ├── jobs/            work the app does by itself: dates, reminders, time limits, invites, emails
     ├── email.ts         writing and sending emails

@@ -20,6 +20,7 @@ export async function wipe(orgId: string) {
   await db.companySetup.deleteMany();
   await db.article.updateMany({ data: { updatedById: null } });
   await db.notification.deleteMany();
+  await db.feedback.deleteMany();
   await db.roleHistory.deleteMany();
   await db.message.deleteMany();
   await db.conversation.deleteMany();
@@ -119,6 +120,7 @@ export async function seedGlobex() {
     data: { requesterId: "glx_008", approverId: "glx_006", appId: "aws-production", reason: "Globex release on-call", needsItReview: true, managerApprovedById: "glx_006", managerApprovedAt: day("2026-12-13"), createdAt: day("2026-12-12") },
   });
 
+  // One bad answer that IT hasn't looked at yet.
   const chat = await db.conversation.create({ data: { employeeId: "glx_004", title: "Globex badge printer" } });
   await db.message.createMany({
     data: [
@@ -126,6 +128,8 @@ export async function seedGlobex() {
       { conversationId: chat.id, role: "assistant", content: "I opened ticket #1001 for the Globex badge printer.", createdAt: new Date(day("2026-12-10").getTime() + 5000) },
     ],
   });
+  const answer = await db.message.findFirstOrThrow({ where: { conversationId: chat.id, role: "assistant" } });
+  await db.feedback.create({ data: { employeeId: "glx_004", messageId: answer.id, vote: "BAD", reason: "OTHER", comment: "The Globex printer has two trays", votedAt: day("2026-12-11") } });
   await db.auditLog.create({ data: { actorId: "glx_004", action: "create_ticket", input: "{}", outcome: "SUCCESS", detail: 'Ticket #1001 opened: "Globex badge printer offline" (urgent priority).', createdAt: day("2026-12-10") } });
   await db.notification.create({ data: { employeeId: "glx_004", text: "Welcome to Globex Ltd! Your starter apps are ready: Slack.", createdAt: day("2026-12-01") } });
   await db.roleHistory.create({ data: { employeeId: "glx_004", event: "JOINED", newTitle: "Sales Executive", newRole: "EMPLOYEE", newDepartmentId: "SALES", newManagerId: "glx_003", newLocation: "LONDON", source: "PEOPLE_PAGE", changedById: "glx_001", effectiveAt: day("2026-12-01") } });

@@ -4,13 +4,15 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { PlusIcon } from "@phosphor-icons/react";
-import { Badge, Button, Callout, LinkButton, Checks, Composer, Messages, MsgAgent, MsgUser, Trace, toast } from "@/components";
+import { Badge, Button, Callout, LinkButton, Checks, Composer, Messages, MsgActions, MsgAgent, MsgUser, Trace, toast } from "@/components";
 import type { ChatItem, SavedStep } from "@/lib/chat/conversations";
 import type { ChatEvent } from "@/app/api/chat/route";
 import type { Role } from "@/lib/domain";
+import { sendFeedback } from "../feedback/actions";
+import { BadDialog } from "../feedback/bad-dialog";
 import { actionBadge, stepLabel } from "./labels";
 
-type AgentItem = Extract<ChatItem, { role: "agent" }> & { live?: boolean; error?: string };
+type AgentItem = Extract<ChatItem, { role: "agent" }> & { live?: boolean; error?: string; savedId?: string };
 type Item = Extract<ChatItem, { role: "user" }> | AgentItem;
 
 const SUGGESTIONS: Record<Role, string[]> = {
@@ -54,7 +56,7 @@ export function ChatPanel({
     setItems((all) => [
       ...all,
       { id: nextId(), role: "user", text },
-      { id: agentId, role: "agent", text: "", steps: [], live: true },
+      { id: agentId, role: "agent", text: "", steps: [], live: true, savedId: "" },
     ]);
     setBusy(true);
     const controller = new AbortController();
@@ -106,6 +108,7 @@ export function ChatPanel({
           if (e.type === "conversation") newConversationId = e.id;
           if (e.type === "step") updateAgent(agentId, (a) => ({ ...a, steps: [...a.steps, e.step] }));
           if (e.type === "reply") { gotAnswer = true; updateAgent(agentId, (a) => ({ ...a, text: e.text, live: false })); }
+          if (e.type === "saved") updateAgent(agentId, (a) => ({ ...a, savedId: e.id }));
           if (e.type === "error") { gotAnswer = true; problem = e.message; updateAgent(agentId, (a) => ({ ...a, error: e.message, live: false })); }
           // A toast, because a new chat moves to its own address when the reply ends (which resets this list).
           if (e.type === "limit") {
@@ -139,7 +142,7 @@ export function ChatPanel({
         <LinkButton variant="ghost" size="sm" icon={<PlusIcon />} render={<Link href="/chat" />}>New chat</LinkButton>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="relative min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-6 md:px-6">
           {items.length === 0 ? (
             <EmptyState firstName={firstName} suggestions={SUGGESTIONS[role]} onPick={send} />
@@ -191,6 +194,7 @@ function UserMessage({ text, unanswered }: { text: string; unanswered: boolean }
 
 function AgentMessage({ item }: { item: AgentItem }) {
   const badges = item.steps.map(actionBadge).filter((b): b is NonNullable<typeof b> => b !== null);
+  const rateId = item.savedId ?? item.id; // a new answer can be rated once it has been saved
   const toolCount = item.steps.length;
   const sources = [
     ...new Set(
@@ -224,7 +228,31 @@ function AgentMessage({ item }: { item: AgentItem }) {
           ))}
         </Checks>
       )}
+      {!item.live && item.text && rateId && <Rate id={rateId} text={item.text} saved={item.vote ?? null} />}
     </MsgAgent>
+  );
+}
+
+/** Thumbs and copy. A bad vote counts only once the person has said what was wrong. */
+function Rate({ id, text, saved }: { id: string; text: string; saved: string | null }) {
+  const [vote, setVote] = useState(saved);
+  const [asking, setAsking] = useState(false);
+  const save = async (next: "GOOD" | null) => {
+    const before = vote;
+    setVote(next);
+    const r = await sendFeedback({ about: "ANSWER", id, vote: next }).catch(() => ({ ok: false, message: "That couldn't be saved. Try again." }));
+    if (!r.ok) setVote(before);
+    toast(r.message, { tone: r.ok ? "neutral" : "danger" });
+  };
+  return (
+    <>
+      <MsgActions
+        vote={vote === "GOOD" ? "good" : vote === "BAD" ? "bad" : null}
+        onVote={(v) => (v === "bad" ? setAsking(true) : void save(v === "good" ? "GOOD" : null))}
+        copyText={() => text}
+      />
+      <BadDialog about="ANSWER" id={id} open={asking} onClose={() => setAsking(false)} onSent={() => { setAsking(false); setVote("BAD"); }} />
+    </>
   );
 }
 

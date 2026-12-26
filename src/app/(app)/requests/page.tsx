@@ -4,12 +4,14 @@ import { dbFor } from "@/lib/db";
 import { requirePage } from "@/lib/auth/current-user";
 import { statusText, stepOf } from "@/lib/approvals";
 import { withStandIn } from "@/lib/cover";
+import { canRate } from "@/lib/feedback";
 import { ticketStatus } from "@/lib/tickets";
 import { zoneAt } from "@/lib/days";
 import { isStopped, STILL_OPEN } from "@/lib/ticket-clock";
 import { sayMoment } from "@/lib/work-time";
 import { Loading, NoAccess, PageShell } from "../page-shell";
 import { MarkRead } from "./mark-read";
+import { RateTicket } from "./rate-ticket";
 
 export default function RequestsPage() {
   return (
@@ -52,7 +54,7 @@ async function RequestsContent() {
       include: { app: true, approver: withStandIn, managerApprovedBy: true, decidedBy: true, installTicket: true },
       orderBy: { createdAt: "desc" },
     }),
-    db.ticket.findMany({ where: { requesterId: user.id }, include: { approver: withStandIn }, orderBy: { createdAt: "desc" } }),
+    db.ticket.findMany({ where: { requesterId: user.id }, include: { approver: withStandIn, feedback: true }, orderBy: { createdAt: "desc" } }),
     zoneAt(db, user.location),
   ]);
   const updates = await db.notification.findMany({ where: { employeeId: user.id }, orderBy: { createdAt: "desc" }, take: 8 });
@@ -162,6 +164,7 @@ async function RequestsContent() {
                     <Badge tone={ticketStatus(t).tone}>{ticketStatus(t).text}</Badge>
                     <When t={t} zone={zone} />
                     {t.closeNote && <div className="mt-1 text-caption text-ink-3">{t.closeNote}</div>}
+                    {canRate(t) && <RateTicket ticketId={t.id} number={t.number} vote={t.feedback && t.feedback.votedAt >= t.resolvedAt! ? t.feedback.vote : null} />}
                   </TableCell>
                 </TableRow>
               ))}

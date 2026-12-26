@@ -22,6 +22,8 @@ export type ChatEvent =
   | { type: "conversation"; id: string }
   | { type: "step"; step: SavedStep }
   | { type: "reply"; text: string }
+  /** The reply has been saved, so it can be rated. */
+  | { type: "saved"; id: string }
   | { type: "limit"; remaining: number }
   | { type: "error"; message: string };
 
@@ -73,7 +75,7 @@ export async function POST(request: Request) {
         // Show the reply first: if saving it fails, the person still sees what happened.
         send({ type: "reply", text: result.reply });
         try {
-          await saveAgentTurn(agentUser, id, result.steps, result.reply);
+          send({ type: "saved", id: await saveAgentTurn(agentUser, id, result.steps, result.reply) });
         } catch (err) {
           console.error("[chat] couldn't save the reply:", err instanceof Error ? err.message : err);
           send({ type: "error", message: "This reply couldn't be saved to your chat history, but anything listed above did happen." });

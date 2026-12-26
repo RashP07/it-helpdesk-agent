@@ -53,6 +53,7 @@ model Organization {
   emails         Email[]
   jobs           Job[]
   reminders      Reminder[]
+  feedback       Feedback[]
   holidays       Holiday[]
 }
 
@@ -166,6 +167,8 @@ model Employee {
   roleHistory        RoleHistory[]  @relation("RoleHistorySubject")
   roleChangesMade    RoleHistory[]  @relation("RoleHistoryChanger")
   notifications      Notification[]
+  feedbackGiven      Feedback[]     @relation("FeedbackFrom")
+  feedbackReviewed   Feedback[]     @relation("FeedbackReviewer")
   account            Account?
   invite             Invite?        @relation("InviteFor")
   invitesSent        Invite[]       @relation("InviteFrom")
@@ -390,7 +393,9 @@ model Ticket {
   requester    Employee     @relation("TicketRequester", fields: [orgId, requesterId], references: [orgId, id])
   assignee     Employee?    @relation("TicketAssignee", fields: [orgId, assigneeId], references: [orgId, id], onDelete: Restrict)
   approver     Employee?    @relation("TicketApprover", fields: [orgId, approverId], references: [orgId, id], onDelete: Restrict)
+  feedback     Feedback?
 
+  @@unique([orgId, id])
   @@unique([orgId, number])
   @@unique([orgId, approvalId])
   @@index([orgId, requesterId, status])
@@ -444,7 +449,9 @@ model Message {
   content        String // text, or JSON for tool calls/results
   createdAt      DateTime     @default(now())
   conversation   Conversation @relation(fields: [orgId, conversationId], references: [orgId, id], onDelete: Cascade)
+  feedback       Feedback?
 
+  @@unique([orgId, id])
   @@index([orgId, conversationId, createdAt])
   @@index([orgId, createdAt])
 }
@@ -615,4 +622,34 @@ model Reminder {
   lastAt DateTime     @default(now())
 
   @@unique([orgId, key])
+}
+
+// ---------------------------------------------------------------- Feedback (Stage 8)
+
+/// What someone thought of one answer in their chat, or of how their ticket went (src/lib/feedback.ts).
+/// Exactly one of messageId and ticketId is set.
+model Feedback {
+  orgId        String       @default("")
+  org          Organization @relation(fields: [orgId], references: [id])
+  id           String       @id @default(cuid())
+  employeeId   String
+  messageId    String?
+  ticketId     String?
+  vote         String // GOOD | BAD
+  reason       String? // for BAD: see REASONS
+  comment      String?
+  votedAt      DateTime     @default(now())
+  // IT's side, for BAD: empty until someone has looked at it.
+  outcome      String? // FIXED | REOPENED | NO_CHANGE
+  reply        String? // what IT wrote back
+  reviewedAt   DateTime?
+  reviewedById String?
+  employee     Employee     @relation("FeedbackFrom", fields: [orgId, employeeId], references: [orgId, id])
+  message      Message?     @relation(fields: [orgId, messageId], references: [orgId, id], onDelete: Cascade)
+  ticket       Ticket?      @relation(fields: [orgId, ticketId], references: [orgId, id], onDelete: Cascade)
+  reviewedBy   Employee?    @relation("FeedbackReviewer", fields: [orgId, reviewedById], references: [orgId, id], onDelete: Restrict)
+
+  @@unique([orgId, messageId])
+  @@unique([orgId, ticketId])
+  @@index([orgId, vote, reviewedAt, votedAt])
 }
