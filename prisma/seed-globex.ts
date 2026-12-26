@@ -25,6 +25,7 @@ export async function wipe(orgId: string) {
   await db.message.deleteMany();
   await db.conversation.deleteMany();
   await db.auditLog.deleteMany();
+  await db.auditHead.deleteMany();
   await db.ticket.deleteMany();
   await db.approval.deleteMany();
   await db.grant.deleteMany();
@@ -131,6 +132,7 @@ export async function seedGlobex() {
   const answer = await db.message.findFirstOrThrow({ where: { conversationId: chat.id, role: "assistant" } });
   await db.feedback.create({ data: { employeeId: "glx_004", messageId: answer.id, vote: "BAD", reason: "OTHER", comment: "The Globex printer has two trays", votedAt: day("2026-12-11") } });
   await db.auditLog.create({ data: { actorId: "glx_004", action: "create_ticket", input: "{}", outcome: "SUCCESS", detail: 'Ticket #1001 opened: "Globex badge printer offline" (urgent priority).', createdAt: day("2026-12-10") } });
+  await db.auditHead.create({ data: { before: 1 } });
   await db.notification.create({ data: { employeeId: "glx_004", text: "Welcome to Globex Ltd! Your starter apps are ready: Slack.", createdAt: day("2026-12-01") } });
   await db.roleHistory.create({ data: { employeeId: "glx_004", event: "JOINED", newTitle: "Sales Executive", newRole: "EMPLOYEE", newDepartmentId: "SALES", newManagerId: "glx_003", newLocation: "LONDON", source: "PEOPLE_PAGE", changedById: "glx_001", effectiveAt: day("2026-12-01") } });
 

@@ -70,6 +70,7 @@ export async function POST(request: Request) {
       send({ type: "conversation", id });
       try {
         const result = await runAgent(agentUser, history, {
+          conversationId: id,
           onStep: (s) => send({ type: "step", step: { tool: s.tool, outcome: s.result.outcome, message: s.result.message } }),
         });
         // Show the reply first: if saving it fails, the person still sees what happened.

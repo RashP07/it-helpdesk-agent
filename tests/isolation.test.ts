@@ -339,6 +339,10 @@ describe("at the end", () => {
     const hers = after.AuditLog.filter((row) => !before.AuditLog.includes(row)).map((row) => JSON.parse(row));
     expect(new Set(hers.map((r) => r.actorId))).toEqual(new Set([globexPriya.id]));
     after.AuditLog = after.AuditLog.filter((row) => before.AuditLog.includes(row));
+    // The counter of her company's log moved on by exactly those rows, and is otherwise the same.
+    const [was, is] = [before, after].map((all) => JSON.parse(all.AuditHead[0]));
+    expect(is).toEqual({ ...was, lastSeq: was.lastSeq + hers.length, seal: is.seal, sealKey: is.sealKey });
+    after.AuditHead = before.AuditHead;
     for (const m of OWNED) expect(after[m.name], m.name).toEqual(before[m.name]);
   });
 

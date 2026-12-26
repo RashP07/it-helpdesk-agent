@@ -37,6 +37,7 @@ model Organization {
   devices        Device[]
   tickets        Ticket[]
   auditLogs      AuditLog[]
+  auditHead      AuditHead?
   conversations  Conversation[]
   messages       Message[]
   docChunks      DocChunk[]
@@ -418,9 +419,39 @@ model AuditLog {
   detail    String?
   createdAt DateTime     @default(now())
   actor     Employee     @relation(fields: [orgId, actorId], references: [orgId, id])
+  // What it's about. Plain ids, not links: a record stays as it was, whatever happens to the thing itself.
+  subjectId String? // the person, when that isn't the actor
+  requestId String? // an Approval
+  ticketId  String?
+  rule      String? // the company rule that decided it, in words
+  // Done by the agent: in which chat, by which model, and which version of its instructions.
+  conversationId String?
+  model          String?
+  promptVersion  String?
+  // Shows whether a row was changed or removed later (src/lib/audit.ts). Empty on rows from before that.
+  seq       Int?
+  sealKey   String?
+  seal      String?
 
+  @@unique([orgId, seq])
   @@index([orgId, actorId, createdAt])
   @@index([orgId, createdAt])
+  @@index([orgId, subjectId, createdAt])
+  @@index([orgId, requestId])
+  @@index([orgId, ticketId])
+}
+
+/// The last number given to an audit row, and what the last check found. One per company.
+model AuditHead {
+  orgId     String       @unique @default("")
+  org       Organization @relation(fields: [orgId], references: [id])
+  id        String       @id @default(cuid())
+  lastSeq   Int          @default(0)
+  before    Int          @default(0) // how many rows without a number there were when numbering began
+  sealKey   String?
+  seal      String?
+  checkedAt DateTime?
+  result    String? // JSON, an AuditCheck
 }
 
 // ---------------------------------------------------------------- Chat

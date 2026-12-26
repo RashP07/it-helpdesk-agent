@@ -53,6 +53,13 @@ export async function mayDecideFor(c: OrgTx, actor: Pick<CurrentUser, "id" | "ro
   return !!approver && APPROVER_ROLES.includes(actor.role) && standInOf(approver)?.id === actor.id;
 }
 
+/** Why `actor` could decide it, for the audit log. */
+export async function whyDecides(c: OrgTx, actor: Pick<CurrentUser, "id" | "name">, approverId: string) {
+  if (approverId === actor.id) return `This request was sent to ${actor.name} to decide.`;
+  const approver = await c.employee.findUnique({ where: { id: approverId }, select: { name: true } });
+  return `${actor.name} is standing in for ${approver?.name ?? "the approver"}, who this request was sent to.`;
+}
+
 /** For someone without a manager: the backup approver, or else an IT admin. Never the person themselves, or `excluding`. */
 export async function approverWithoutManager(c: OrgTx, requesterId: string, excluding = "") {
   const setup = await c.companySetup.findFirst({ include: { backupApprover: withStandIn } });

@@ -19,6 +19,16 @@ const eslintConfig = defineConfig([
       }],
     },
   },
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/lib/audit.ts"],
+    rules: {
+      "no-restricted-syntax": ["error", {
+        selector: "MemberExpression[object.property.name='auditLog'][property.name=/^(create|update|upsert|delete)/]",
+        message: "Audit rows are numbered and sealed. Use writeAudit() from @/lib/audit, and never change or delete one.",
+      }],
+    },
+  },
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:

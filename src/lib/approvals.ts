@@ -10,11 +10,12 @@
 // Every decision is re-checked here, whatever the page showed: right person, right step,
 // not your own request, requester still active and still eligible. One audit row per attempt.
 
+import { writeAudit } from "@/lib/audit";
 import { dbFor, type OrgTx, everyRow } from "@/lib/db";
 import type { CurrentUser } from "@/lib/auth/load-user";
 import type { AuditOutcome, Risk } from "@/lib/domain";
 import { notify } from "@/lib/notify";
-import { decidesFor, mayDecideFor, waitingFor, withStandIn } from "@/lib/cover";
+import { decidesFor, mayDecideFor, waitingFor, whyDecides, withStandIn } from "@/lib/cover";
 import { decideAccess } from "@/lib/permissions";
 import { openInstallTicket } from "@/lib/tickets";
 
@@ -95,14 +96,13 @@ export async function decide(
   // The decision and its audit row are saved together, or neither is.
   const result = await db.$transaction(async (tx) => {
     const r = await check(tx, actor, approvalId, decision, note?.trim());
-    await tx.auditLog.create({
-      data: {
-        actorId: actor.id,
-        action: decision === "APPROVE" ? "approve_request" : "deny_request",
-        input: JSON.stringify({ approvalId, ...(note ? { note } : {}) }),
-        outcome: r.outcome,
-        detail: r.message,
-      },
+    await writeAudit(tx, actor.org.id, {
+      actorId: actor.id,
+      action: decision === "APPROVE" ? "approve_request" : "deny_request",
+      input: { approvalId, ...(note ? { note } : {}) },
+      outcome: r.outcome,
+      detail: r.message,
+      ...r.about,
     });
     return r;
   });
@@ -110,23 +110,24 @@ export async function decide(
   return { ok: result.outcome === "APPROVED" || result.outcome === "DENIED" || result.outcome === "PENDING_APPROVAL", message: result.message };
 }
 
+type Checked = { outcome: AuditOutcome; message: string; tell?: { id: string; text: string }; about?: { subjectId: string; requestId: string; ticketId?: string; rule?: string } };
+
 async function check(
   db: OrgTx,
   actor: CurrentUser,
   approvalId: string,
   decision: Decision,
   note: string | undefined,
-): Promise<{ outcome: AuditOutcome; message: string; tell?: { id: string; text: string } }> {
-  const refuse = (message: string) => ({ outcome: "DENIED_BY_POLICY" as const, message });
-
-  const tell = (text: string) => ({ id: a!.requesterId, text });
-
+): Promise<Checked> {
   // Another company's request isn't found at all, so it looks the same as one that doesn't exist.
   const a = await db.approval.findUnique({
     where: { id: approvalId },
     include: { requester: true, app: { include: { departments: true } } },
   });
-  if (!a) return refuse("That request doesn't exist.");
+  if (!a) return { outcome: "DENIED_BY_POLICY", message: "That request doesn't exist." };
+  const about = { subjectId: a.requesterId, requestId: a.id };
+  const refuse = (message: string) => ({ outcome: "DENIED_BY_POLICY" as const, message, about });
+  const tell = (text: string) => ({ id: a.requesterId, text });
 
   const step = stepOf(a);
   if (!step) return refuse(`This request was already ${a.status.toLowerCase()}.`);
@@ -140,6 +141,10 @@ async function check(
 
   const who = a.requester.name;
   const appName = a.app.name;
+  const decided = {
+    ...about,
+    rule: step === "IT_REVIEW" ? `${appName} is high risk, so an IT admin who didn't do the first approval decides too.` : await whyDecides(db, actor, a.approverId),
+  };
 
   if (decision === "DENY") {
     if (!note || note.length < 3) return refuse("Please give a short reason for the denial.");
@@ -149,7 +154,7 @@ async function check(
       data: { status: "DENIED", decidedById: actor.id, decidedAt: new Date(), decisionNote: note },
     });
     if (done.count !== 1) return refuse("Someone else decided this request a moment ago. Refresh to see it.");
-    return { outcome: "DENIED", message: `Denied ${appName} for ${who}.`, tell: tell(`${actor.name} denied your ${appName} request: ${note}`) };
+    return { outcome: "DENIED", about: decided, message: `Denied ${appName} for ${who}.`, tell: tell(`${actor.name} denied your ${appName} request: ${note}`) };
   }
 
   // APPROVE: the requester must still be active and still allowed this app (they may have changed department).
@@ -169,6 +174,7 @@ async function check(
     if (done.count !== 1) return refuse("Someone else decided this request a moment ago. Refresh to see it.");
     return {
       outcome: "PENDING_APPROVAL",
+      about: decided,
       message: `Approved ${appName} for ${who}. It's high risk, so an IT admin reviews it next.`,
       tell: tell(`${actor.name} approved your ${appName} request. It's high risk, so an IT admin reviews it next.`),
     };
@@ -192,8 +198,9 @@ async function check(
   return install
     ? {
         outcome: "APPROVED",
+        about: { ...decided, ticketId: install.id },
         message: `Approved ${appName} for ${who}. IT installs it next (ticket #${install.number}).`,
         tell: tell(`${actor.name} approved your ${appName} request. IT will install it on your laptop next (ticket #${install.number}).`),
       }
-    : { outcome: "APPROVED", message: `Approved: ${who} now has access to ${appName}.`, tell: tell(`${actor.name} approved your ${appName} request. You now have access.`) };
+    : { outcome: "APPROVED", about: decided, message: `Approved: ${who} now has access to ${appName}.`, tell: tell(`${actor.name} approved your ${appName} request. You now have access.`) };
 }

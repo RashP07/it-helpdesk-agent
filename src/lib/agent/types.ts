@@ -13,13 +13,20 @@ export type Budget = {
 };
 
 /** Who the tool runs for. Always built from the session, never from chat text. */
-export type ToolContext = { user: CurrentUser; budget?: Budget };
+export type ToolContext = {
+  user: CurrentUser;
+  budget?: Budget;
+  /** Which AI asked for it, and in which chat. For the audit log. */
+  by?: { model: string; promptVersion: string; conversationId?: string };
+};
 
 /** What a tool reports back. `message` is written for the LLM to relay to the employee. */
 export type ToolResult = {
   outcome: AuditOutcome;
   message: string;
   data?: unknown;
+  /** For the audit log only: the gate takes it out before the model sees the result. */
+  log?: { rule?: string; requestId?: string; ticketId?: string };
 };
 
 export type Tool<S extends z.ZodType = z.ZodType> = {

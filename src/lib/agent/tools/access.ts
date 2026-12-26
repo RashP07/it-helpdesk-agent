@@ -13,6 +13,8 @@ const RULE: Record<string, string> = {
   MEDIUM: "needs your manager's approval",
   HIGH: "needs your manager's and then IT's approval",
 };
+/** For the audit log: the company's rule for this app at that moment. */
+const why = (app: { name: string; risk: string }) => `${app.name} is ${app.risk.toLowerCase()} risk, so it ${{ LOW: "is given straight away", MEDIUM: "needs a manager's approval", HIGH: "needs a manager's approval and then an IT admin's" }[app.risk]}.`;
 
 export const listApps = defineTool({
   name: "list_apps",
@@ -84,7 +86,7 @@ export const requestAccess = defineTool({
       }
 
       case "NOT_ELIGIBLE":
-        return { outcome: "DENIED_BY_POLICY", message: `Request refused by company policy. ${decision.reason}` };
+        return { outcome: "DENIED_BY_POLICY", message: `Request refused by company policy. ${decision.reason}`, log: { rule: decision.reason } };
 
       case "AUTO_APPROVE": {
         let install;
@@ -98,7 +100,7 @@ export const requestAccess = defineTool({
           if (isUniqueClash(err)) return { outcome: "SUCCESS", message: `You already have access to ${app.name}.` };
           throw err;
         }
-        return { outcome: "SUCCESS", message: `Done: you now have access to ${app.name} (low-risk app, approved automatically).${install ? ` IT will install it on your laptop (ticket #${install.number}).` : ""}` };
+        return { outcome: "SUCCESS", message: `Done: you now have access to ${app.name} (low-risk app, approved automatically).${install ? ` IT will install it on your laptop (ticket #${install.number}).` : ""}`, log: { rule: why(app), ticketId: install?.id } };
       }
 
       case "NEEDS_MANAGER":
@@ -129,6 +131,7 @@ export const requestAccess = defineTool({
             ? `Request sent to ${approver.label}. ${app.name} is high risk, so after ${approver.name} approves, an IT admin must approve too. ${then}`
             : `Request sent to ${approver.label} for approval. ${then}`,
           data: { approvalId: approval.id },
+          log: { rule: why(app), requestId: approval.id },
         };
       }
     }
@@ -140,6 +143,7 @@ function alreadyWaiting(appName: string, pending: { id: string; approver: Parame
     outcome: "PENDING_APPROVAL" as const,
     message: `You already have a request for ${appName} waiting for ${waitingFor(pending.approver)}.`,
     data: { approvalId: pending.id },
+    log: { requestId: pending.id },
   };
 }
 

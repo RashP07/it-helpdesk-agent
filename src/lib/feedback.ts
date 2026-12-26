@@ -150,5 +150,6 @@ export const reviewFeedback = (actor: CurrentUser, { id, outcome, reply, seen }:
     const news = { FIXED: `IT worked on ${about}. You can ask again.`, REOPENED: `IT opened your ${about} again.`, NO_CHANGE: `IT read your feedback on ${about}.` }[outcome];
     // Nothing changed and nothing to say: no message.
     if (f.employee.active && f.employeeId !== actor.id && (outcome !== "NO_CHANGE" || said)) await notify(tx, f.employeeId, news + said);
-    return { FIXED: "Marked as fixed.", REOPENED: `Ticket #${f.ticket?.number} is open again, with a new time limit.`, NO_CHANGE: "Marked as read." }[outcome];
+    const message = { FIXED: "Marked as fixed.", REOPENED: `Ticket #${f.ticket?.number} is open again, with a new time limit.`, NO_CHANGE: "Marked as read." }[outcome];
+    return { message, about: { subjectId: f.employeeId, ticketId: f.ticketId, requestId: f.ticket?.approvalId } };
   });

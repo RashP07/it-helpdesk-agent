@@ -78,6 +78,9 @@ when adding components. In server components, import icons from `@phosphor-icons
 - A tool that creates or changes something sets `changes: true`; one that returns text typed by other
   people sets `othersText: true` and passes that text through `quote()`.
 - Outside the agent, write the audit row in the same transaction as the change: `change()` in `src/lib/change.ts` does both.
+- Audit rows are written only by `src/lib/audit.ts` (`writeAudit()`), and never changed or deleted: each one is numbered and sealed.
+  Give it the rule that decided, and the request, ticket or person it's about. A new action needs a name in `ACTIONS` in `src/lib/audit-view.ts`.
+  Never show a row's `input`: it can hold what someone typed in a private chat.
 - Work the app does by itself is a job in `src/lib/jobs`. It must be safe to run twice and to run late: check what should be true now, and look at the row again inside the transaction.
 - "Today" for a person's dates is `todayAt(db, officeId)` (`src/lib/days.ts`), the day at their office; for the company itself it's `todayFor(db)`.
 - Working hours, weekends and holidays come from `loadHours()` (`src/lib/work-time.ts`), never from fixed days. A ticket reaches IT through `openTicket()` or `decideTicket()`, which start its time limit; a setting that changes working time must call `resetClocks()`.

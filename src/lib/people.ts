@@ -75,11 +75,12 @@ export const recordApp = (actor: CurrentUser, input: { employeeId: string; appId
     const problem = recordProblem(actor, e.id, app);
     if (problem) refuse(problem);
     await tx.grant.create({ data: { employeeId: e.id, appId: app.id, source: "RECORDED" } });
+    const open = await tx.approval.findFirst({ where: { requesterId: e.id, appId: app.id, status: "PENDING" }, select: { id: true } });
     const waiting = await tx.approval.updateMany({
       where: { requesterId: e.id, appId: app.id, status: "PENDING" },
       data: { status: "DENIED", decisionNote: "Not needed: they already have it", decidedById: actor.id, decidedAt: new Date() },
     });
-    return `Recorded that ${e.name} has ${app.name}.${waiting.count ? " Their waiting request was closed." : ""}`;
+    return { message: `Recorded that ${e.name} has ${app.name}.${waiting.count ? " Their waiting request was closed." : ""}`, about: { requestId: open?.id } };
   });
 
 export const removeAppAccess = (actor: CurrentUser, input: { employeeId: string; appId: string }): Promise<Result> =>
@@ -91,5 +92,5 @@ export const removeAppAccess = (actor: CurrentUser, input: { employeeId: string;
     const install = await openInstall(tx, input.employeeId, input.appId);
     if (install) await tx.ticket.update({ where: { id: install.id }, data: { status: "CLOSED", resolvedAt: new Date(), closedAs: "NOT_NEEDED", closeNote: "Not needed: access removed" } });
     await tx.notification.create({ data: { employeeId: input.employeeId, text: `${actor.name} removed your ${g.app.name} access.` } });
-    return `Removed ${g.app.name} from ${g.employee.name}.`;
+    return { message: `Removed ${g.app.name} from ${g.employee.name}.`, about: { ticketId: install?.id, requestId: g.source.startsWith("APPROVAL:") ? g.source.slice(9) : null } };
   });

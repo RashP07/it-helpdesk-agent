@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Badge, Callout, Card, KeyValue, KeyValueItem } from "@/components";
 import { dbFor, type OrgDb } from "@/lib/db";
+import { whyHas } from "@/lib/audit-view";
 import { requirePage } from "@/lib/auth/current-user";
 import { isoDay, waitingFor, withStandIn } from "@/lib/cover";
 import { sayDay, todayFor } from "@/lib/days";
@@ -60,6 +61,8 @@ async function PersonContent({ params }: Props) {
   const options = self ? null : await formOptions(user);
   const apps = p.active ? await db.app.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true, risk: true } }) : [];
   const has = new Set(p.grants.map((g) => g.appId));
+  const asked = p.grants.flatMap((g) => whyHas(g.source).request ?? []);
+  const real = new Set((await db.approval.findMany({ where: { id: { in: asked } }, select: { id: true } })).map((a) => a.id));
   // Someone's place while they're away: only for people who decide requests.
   const cover = p.standIn && p.standInFrom && p.standInUntil && p.standInUntil >= (await todayFor(db)) ? { name: p.standIn.name, from: isoDay(p.standInFrom), until: isoDay(p.standInUntil) } : null;
 
@@ -73,7 +76,7 @@ async function PersonContent({ params }: Props) {
         {!self && p.endsOn && <Badge tone="warning">Last day {sayDay(p.endsOn)}</Badge>}
       </div>
 
-      <Card>
+      <Card className="px-4">
         <KeyValue>
           <KeyValueItem label="Email" mono>{p.email}</KeyValueItem>
           <KeyValueItem label="Location">{office?.name ?? p.location}</KeyValueItem>
@@ -109,7 +112,7 @@ async function PersonContent({ params }: Props) {
         <section className="flex flex-col gap-3">
           <h2 className="font-heading">Apps</h2>
           <p className="m-0 text-small text-ink-2">What they have now. Record an app here only if they had it before you started using this system: it skips the approval.</p>
-          <PersonApps employeeId={p.id} has={p.grants.map((g) => g.app)} others={apps.filter((a) => !has.has(a.id))} />
+          <PersonApps employeeId={p.id} has={p.grants.map((g) => { const why = whyHas(g.source); return { id: g.app.id, name: g.app.name, risk: g.app.risk, why: why.text, story: why.request && real.has(why.request) ? `/audit/story?request=${why.request}` : undefined }; })} others={apps.filter((a) => !has.has(a.id))} />
         </section>
       )}
 
@@ -122,6 +125,7 @@ async function PersonContent({ params }: Props) {
       )}
 
       <History db={db} rows={p.roleHistory} />
+      <p className="m-0 text-small"><Link className={TEXT_LINK} href={`/audit?person=${encodeURIComponent(p.id)}`}>Everything in the audit log about {p.name}</Link></p>
 
       {coming ? (
         <>

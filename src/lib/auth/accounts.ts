@@ -10,6 +10,7 @@
 // existing company goes through dbFor().
 
 import { randomUUID } from "node:crypto";
+import { writeAudit, writeAuditAlone, type AuditEntry } from "@/lib/audit";
 import { allCompaniesDb, dbFor, isUniqueClash, type OrgTx } from "@/lib/db";
 import { sayDay } from "@/lib/days";
 import { hashToken as hash, INVITE_DAYS, makeInvite } from "./invites";
@@ -79,10 +80,9 @@ export async function userForSession(s: SessionData): Promise<CurrentUser | null
 
 type Result = { ok: boolean; message: string };
 
-async function audit(actor: CurrentUser, action: string, input: object, result: Result, c: OrgTx = dbFor(actor.org.id)) {
-  await c.auditLog.create({
-    data: { actorId: actor.id, action, input: JSON.stringify(input), outcome: result.ok ? "SUCCESS" : "DENIED_BY_POLICY", detail: result.message },
-  });
+async function audit(actor: CurrentUser, action: string, input: object, result: Result, tx?: OrgTx) {
+  const entry: AuditEntry = { actorId: actor.id, action, input, outcome: result.ok ? "SUCCESS" : "DENIED_BY_POLICY", detail: result.message };
+  await (tx ? writeAudit(tx, actor.org.id, entry) : writeAuditAlone(actor.org.id, entry));
 }
 
 /** Makes a one-time link for one employee. It replaces any earlier link. The link is returned once and never stored. */
@@ -138,9 +138,7 @@ export async function acceptInvite(token: string, identity: Identity): Promise<{
       // Deleting it is what uses it up: of two people clicking at once, only one deletes a row.
       if ((await tx.invite.deleteMany({ where: { id: invite.id } })).count !== 1) return { error: "bad_invite" as const };
       const account = await tx.account.create({ data: { employeeId: invite.employeeId, issuer: identity.issuer, subject: identity.subject, email: clean(identity.email) } });
-      await tx.auditLog.create({
-        data: { actorId: invite.employeeId, action: "invite_accept", input: "{}", outcome: "SUCCESS", detail: `${invite.employee.name} connected ${account.email}` },
-      });
+      await writeAudit(tx, invite.orgId, { actorId: invite.employeeId, action: "invite_accept", input: {}, outcome: "SUCCESS", detail: `${invite.employee.name} connected ${account.email}` });
       return { session: { employeeId: invite.employeeId, accountId: account.id } };
     });
   } catch (err) {
@@ -220,7 +218,7 @@ export async function createCompany(identity: Identity, input: NewCompany): Prom
       await tx.roleHistory.create({
         data: own({ employeeId, event: "JOINED", newTitle: input.title, newRole: "IT_ADMIN", newDepartmentId: "IT", newLocation: "MAIN", source: "SIGN_UP", changedById: employeeId }),
       });
-      await tx.auditLog.create({ data: own({ actorId: employeeId, action: "company_create", input: JSON.stringify(input), outcome: "SUCCESS", detail: `${input.name} created ${input.company}` }) });
+      await writeAudit(tx, orgId, { actorId: employeeId, action: "company_create", input, outcome: "SUCCESS", detail: `${input.name} created ${input.company}` });
       return { session: { employeeId, accountId: account.id } };
     });
   } catch (err) {

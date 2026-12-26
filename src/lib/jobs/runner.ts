@@ -4,6 +4,7 @@
 //   REMINDERS  reminds whoever has kept a request waiting
 //   TICKET_TIMES  warns IT before a ticket's time limit, and says when it has passed
 //   INVITES    reminds people who haven't used their invite
+//   AUDIT      checks that nobody changed or removed audit records
 //   EMAIL      sends the emails that are waiting
 //
 // Every company has its own row for each job, so one company's trouble never stops another's. A job runs when
@@ -15,6 +16,7 @@
 import type { CurrentUser } from "@/lib/auth/load-user";
 import { allCompaniesDb, dbFor, isUniqueClash } from "@/lib/db";
 import { deliverEmails } from "@/lib/email";
+import { watchAudit } from "./audit";
 import { runDates } from "./dates";
 import { JOBS, type JobName } from "./names";
 import { warnTickets } from "./ticket-times";
@@ -22,7 +24,7 @@ import { remindInvited, remindWaiting } from "./reminders";
 
 type Org = CurrentUser["org"];
 type Work = (org: Org, now: Date) => Promise<void>;
-const WORK: Record<JobName, Work> = { DATES: runDates, REMINDERS: remindWaiting, TICKET_TIMES: warnTickets, INVITES: remindInvited, EMAIL: deliverEmails };
+const WORK: Record<JobName, Work> = { DATES: runDates, REMINDERS: remindWaiting, TICKET_TIMES: warnTickets, INVITES: remindInvited, AUDIT: watchAudit, EMAIL: deliverEmails };
 
 /** How long one run may take before another server may assume this one stopped. */
 const LOCK_MS = 15 * 60_000;

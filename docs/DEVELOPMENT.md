@@ -177,6 +177,17 @@ The sums are in `src/lib/work-time.ts`, the rules in `src/lib/ticket-clock.ts`. 
 
 The rules are in `src/lib/feedback.ts`.
 
+## Audit log
+
+- **Everything is there**, not only the newest: search by person, app or ticket number, filter by kind, result and days, and download what you see as a CSV file. The download is recorded too.
+- **The story of one request.** Open a row to see every step in order, with the company rule that decided it and, for the agent, the AI model and the version of its instructions. The Apps list on a person's page links to it, to answer "why do they have this?".
+- A step that has no record is taken from the request itself, and the page says so.
+- **Changed records are noticed.** Each row has a number and a seal made with a key from `AUTH_SECRET`. Once a day, and with **Check now**, the app looks for changed rows, missing numbers and a changed counter, and tells the admins.
+- What that can't show: rows from before it existed, rows from before `AUTH_SECRET` was last changed, and changes by someone who has the server's secret as well as the database. It also can't stop anyone from changing the database. It only shows it.
+- **Chats stay private.** The log says that something came from a chat, never what was said. What someone typed is kept in `input`, which is not shown or downloaded.
+
+Writing and checking is in `src/lib/audit.ts`, reading in `src/lib/audit-view.ts`. A new action needs a plain name in `ACTIONS` there; a test reminds you.
+
 ## Demo video and screenshots
 
 ```bash
@@ -203,8 +214,10 @@ src/
     ├── jml.ts           joiners, movers and leavers
     ├── ticket-clock.ts  time limits on tickets
     ├── feedback.ts      ratings of answers and tickets
+    ├── audit.ts         writing audit rows, and noticing changed ones
+    ├── audit-view.ts    search, the story of a request, the download
     ├── work-time.ts     working hours and holidays
-    ├── jobs/            work the app does by itself: dates, reminders, time limits, invites, emails
+    ├── jobs/            work the app does by itself: dates, reminders, time limits, invites, audit check, emails
     ├── email.ts         writing and sending emails
     ├── days.ts          calendar days and time zones
     ├── upload/          staff, device and app lists from CSV or Excel

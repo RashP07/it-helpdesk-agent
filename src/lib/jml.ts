@@ -9,6 +9,7 @@
 // either everything happens or nothing does. One audit row per change.
 
 import { randomUUID } from "node:crypto";
+import { writeAudit, writeAuditAlone, type AuditEntry } from "@/lib/audit";
 import { dbFor, everyRow, type OrgTx, type Prisma } from "@/lib/db";
 import type { CurrentUser } from "@/lib/auth/load-user";
 import { approverWithoutManager } from "@/lib/cover";
@@ -807,13 +808,13 @@ async function apply(
 ): Promise<JmlResult & { employeeId?: string }> {
   const db = dbFor(actor.org.id);
   // The audit log names an employee. For HR events and dates that's the person changed, and the action says which.
-  const log = async (c: OrgTx, subjectId: string | null | undefined, outcome: string, detail: string) => {
+  const log = async (tx: OrgTx | null, subjectId: string | null | undefined, outcome: AuditEntry["outcome"], detail: string) => {
+    const c = tx ?? db;
     // Someone who isn't in this company can't be named in its log (nothing was changed either).
     const who = personId(actor) ?? (subjectId ? (await c.employee.findUnique({ where: { id: subjectId }, select: { id: true } }))?.id : null);
     if (!who) return;
-    await c.auditLog.create({
-      data: { actorId: who, action: isSystem(actor) ? `${action}:${actor.id.toLowerCase()}` : action, input: JSON.stringify(input), outcome, detail: detail.slice(0, 1000) },
-    });
+    const entry: AuditEntry = { actorId: who, subjectId, action: isSystem(actor) ? `${action}:${actor.id.toLowerCase()}` : action, input: input as object, outcome, detail };
+    await (tx ? writeAudit(tx, actor.org.id, entry) : writeAuditAlone(actor.org.id, entry));
   };
   try {
     return await db.$transaction(async (tx) => {
@@ -829,7 +830,7 @@ async function apply(
       return { ok: true, message: "Done.", changes: p.changes, employeeId: created };
     }, { timeout: 60_000, maxWait: 10_000 }); // a manager of a thousand people takes a while
   } catch (err) {
-    await log(db, subjectId, "ERROR", "Something went wrong, so nothing was changed.").catch(() => {});
+    await log(null, subjectId, "ERROR", "Something went wrong, so nothing was changed.").catch(() => {});
     throw err;
   }
 }

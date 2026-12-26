@@ -32,10 +32,11 @@ export const createTicket = defineTool({
         outcome: "PENDING_APPROVAL",
         message: `Ticket #${ticket.number} ("${ticket.title}") was sent to ${approver.label} for approval. Once approved, it goes to the IT team.`,
         data: { number: ticket.number },
+        log: { rule: "A request for something new needs a manager's approval before it goes to IT.", ticketId: ticket.id },
       };
     }
     const ticket = await openTicket(dbFor(user.org.id), { ...input, requesterId: user.id });
-    return { outcome: "SUCCESS", message: `Ticket #${ticket.number} opened: "${ticket.title}" (${ticket.priority.toLowerCase()} priority).${ticket.dueAt ? ` IT plans to finish it by ${sayMoment(await zoneAt(dbFor(user.org.id), user.location), ticket.dueAt)}.` : ""}`, data: { number: ticket.number } };
+    return { outcome: "SUCCESS", message: `Ticket #${ticket.number} opened: "${ticket.title}" (${ticket.priority.toLowerCase()} priority).${ticket.dueAt ? ` IT plans to finish it by ${sayMoment(await zoneAt(dbFor(user.org.id), user.location), ticket.dueAt)}.` : ""}`, data: { number: ticket.number }, log: { ticketId: ticket.id, ...(type === "REQUEST" ? { rule: "Nobody in the company can approve it, so it went straight to IT." } : {}) } };
   },
 });
 
@@ -84,6 +85,7 @@ export const requestMfaReset = defineTool({
       outcome: "SUCCESS",
       message: `For security, MFA can't be reset automatically. Urgent ticket #${ticket.number} is open; IT will contact you to verify your identity, then reset it.`,
       data: { number: ticket.number },
+      log: { rule: "MFA is never reset before IT has checked who the person is.", ticketId: ticket.id },
     };
   },
 });

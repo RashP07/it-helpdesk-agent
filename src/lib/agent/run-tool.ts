@@ -8,7 +8,7 @@
 //   7. the outcome goes in the audit log
 // The LLM only proposes a call. This code decides whether and how it runs.
 
-import { dbFor } from "@/lib/db";
+import { finishAudit, writeAuditAlone, type AuditRow } from "@/lib/audit";
 import { canUseTool } from "@/lib/permissions";
 import { TOOLS } from "./tools";
 import type { Tool, ToolContext, ToolResult } from "./types";
@@ -31,7 +31,7 @@ export async function runTool(name: string, rawInput: unknown, ctx: ToolContext)
   }
   const { tool, value } = checked;
 
-  let started: string | undefined;
+  let started: AuditRow | undefined;
   if (tool.changes) {
     if (ctx.budget) ctx.budget.changes++;
     try {
@@ -51,7 +51,8 @@ export async function runTool(name: string, rawInput: unknown, ctx: ToolContext)
   }
   if (tool.othersText && ctx.budget && Array.isArray(result.data) && result.data.length) ctx.budget.readOthersText = true;
   await record(name, input, ctx, result, started);
-  return result;
+  const { outcome, message, data } = result; // without `log`
+  return { outcome, message, ...(data !== undefined && { data }) };
 }
 
 /** A tool call refused before it could run (e.g. the model sent broken JSON). Audited like any other call. */
@@ -93,24 +94,19 @@ function check(name: string, rawInput: unknown, ctx: ToolContext): { refused: To
 }
 
 /** Written before an action. If the server stops halfway, this row is what's left: it says someone tried. */
-async function start(action: string, input: string, ctx: ToolContext) {
-  const row = await dbFor(ctx.user.org.id).auditLog.create({
-    data: { actorId: ctx.user.id, action, input, outcome: "STARTED", detail: "Started, but the result wasn't recorded." },
-    select: { id: true },
-  });
-  return row.id;
+function start(action: string, input: string, ctx: ToolContext) {
+  return writeAuditAlone(ctx.user.org.id, { actorId: ctx.user.id, action, input, outcome: "STARTED", detail: "Started, but the result wasn't recorded.", ...ctx.by });
 }
 
 /**
  * Writes the outcome. If that fails, the tool's real result is still returned: the action did happen, and
  * saying otherwise would make the model try it again. For an action, the STARTED row is already there.
  */
-async function record(action: string, input: string, ctx: ToolContext, result: ToolResult, started?: string) {
-  const db = dbFor(ctx.user.org.id);
-  const outcome = { outcome: result.outcome, detail: result.message };
+async function record(action: string, input: string, ctx: ToolContext, result: ToolResult, started?: AuditRow) {
+  const outcome = { outcome: result.outcome, detail: result.message, ...result.log };
   try {
-    if (started) await db.auditLog.update({ where: { id: started }, data: outcome });
-    else await db.auditLog.create({ data: { actorId: ctx.user.id, action, input, ...outcome } });
+    if (started) await finishAudit(started, outcome);
+    else await writeAuditAlone(ctx.user.org.id, { actorId: ctx.user.id, action, input, ...outcome, ...ctx.by });
   } catch (err) {
     console.error(`[audit] couldn't record the result of "${action}":`, err instanceof Error ? err.message : err);
   }

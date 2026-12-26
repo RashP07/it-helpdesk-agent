@@ -2,6 +2,7 @@
 // transaction. A refused try is recorded too.
 
 import type { CurrentUser } from "@/lib/auth/load-user";
+import { writeAudit, writeAuditAlone, type AuditEntry } from "@/lib/audit";
 import { dbFor, isUniqueClash, type OrgTx } from "@/lib/db";
 
 export type Result = { ok: boolean; message: string };
@@ -20,23 +21,22 @@ type Options = {
 
 export async function change(
   actor: CurrentUser, action: string, input: object, { notAllowed, clash = "That name is already used.", timeoutMs }: Options,
-  run: (tx: OrgTx) => Promise<string | { message: string; record: object }>,
+  run: (tx: OrgTx) => Promise<string | { message: string; record?: object; about?: Pick<AuditEntry, "subjectId" | "requestId" | "ticketId"> }>,
 ): Promise<Result> {
   const db = dbFor(actor.org.id);
-  const log = (outcome: string, detail: string, record: object = input) => ({ data: { actorId: actor.id, action, input: JSON.stringify(record), outcome, detail: detail.slice(0, 1000) } });
   try {
     if (notAllowed) refuse(notAllowed);
     const message = await db.$transaction(async (tx) => {
       const done = await run(tx);
-      const { message, record } = typeof done === "string" ? { message: done, record: input } : done;
-      await tx.auditLog.create(log("SUCCESS", message, record));
+      const { message, record = input, about } = typeof done === "string" ? { message: done } : done;
+      await writeAudit(tx, actor.org.id, { actorId: actor.id, action, input: record, outcome: "SUCCESS", detail: message, ...about });
       return message;
     }, timeoutMs ? { timeout: timeoutMs, maxWait: 10_000 } : undefined);
     return { ok: true, message };
   } catch (err) {
     const message = err instanceof Refused ? err.message : isUniqueClash(err) ? clash : null;
     if (!message) throw err;
-    await db.auditLog.create(log("DENIED_BY_POLICY", message));
+    await writeAuditAlone(actor.org.id, { actorId: actor.id, action, input, outcome: "DENIED_BY_POLICY", detail: message });
     return { ok: false, message };
   }
 }

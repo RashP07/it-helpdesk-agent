@@ -14,10 +14,11 @@
 // An install ticket is a ticket with installAppId set. One opens by itself when someone gets access to
 // an app that runs on the laptop. Only an IT admin can close it, and that's what "Installed" means.
 
+import { writeAudit } from "@/lib/audit";
 import { dbFor, isUniqueClash, type OrgTx, everyRow } from "@/lib/db";
 import type { CurrentUser } from "@/lib/auth/load-user";
 import type { AuditOutcome, TicketPriority } from "@/lib/domain";
-import { decidesFor, mayDecideFor, waitingFor, withStandIn } from "@/lib/cover";
+import { decidesFor, mayDecideFor, waitingFor, whyDecides, withStandIn } from "@/lib/cover";
 import { notify } from "@/lib/notify";
 import { canOpenPage } from "@/lib/permissions";
 import { ANSWERED_BY_IT, endHold, isStopped, loadRules, newPriority, progress, startClock, STILL_OPEN, timesFor } from "@/lib/ticket-clock";
@@ -134,8 +135,10 @@ async function recorded(actor: CurrentUser, action: string, ticketId: string, no
   const db = dbFor(actor.org.id);
   const result = await db.$transaction(async (tx) => {
     const r = await step(tx);
-    await tx.auditLog.create({
-      data: { actorId: actor.id, action, input: JSON.stringify({ ticketId, ...(note ? { note } : {}) }), outcome: r.outcome, detail: r.message },
+    const t = await tx.ticket.findUnique({ where: { id: ticketId }, select: { requesterId: true, approvalId: true } });
+    await writeAudit(tx, actor.org.id, {
+      actorId: actor.id, action, input: { ticketId, ...(note ? { note } : {}) }, outcome: r.outcome, detail: r.message,
+      ...(t && { subjectId: t.requesterId, ticketId, requestId: t.approvalId }), rule: r.rule,
     });
     return r;
   });
@@ -163,9 +166,10 @@ async function decideStep(db: OrgTx, actor: CurrentUser, ticketId: string, decis
   });
   if (count !== 1) return refuse(`Ticket #${t.number} changed a moment ago. Refresh to see it.`);
   const what = `ticket #${t.number} (${t.title})`;
+  const rule = await whyDecides(db, actor, t.approverId!);
   return decision === "APPROVE"
-    ? { outcome: "APPROVED", message: `Approved ${what} for ${t.requester.name}. It's with IT now.`, tell: { id: t.requesterId, text: `${actor.name} approved your ${what}. The IT team has it now.` } }
-    : { outcome: "DENIED", message: `Denied ${what} for ${t.requester.name}.`, tell: { id: t.requesterId, text: `${actor.name} denied your ${what}: ${note}` } };
+    ? { outcome: "APPROVED", rule, message: `Approved ${what} for ${t.requester.name}. It's with IT now.`, tell: { id: t.requesterId, text: `${actor.name} approved your ${what}. The IT team has it now.` } }
+    : { outcome: "DENIED", rule, message: `Denied ${what} for ${t.requester.name}.`, tell: { id: t.requesterId, text: `${actor.name} denied your ${what}: ${note}` } };
 }
 
 /** Back to IT with a new time limit, because the person says it isn't solved. Returns why not, or null. */
@@ -185,7 +189,7 @@ export async function reopenTicket(db: OrgTx, ticketId: string): Promise<string 
   return count === 1 ? null : `Someone else changed ticket #${t.number} a moment ago. Refresh to see it.`;
 }
 
-type Outcome = { outcome: AuditOutcome; message: string; tell?: { id: string; text: string } };
+type Outcome = { outcome: AuditOutcome; message: string; rule?: string; tell?: { id: string; text: string } };
 const refuse = (message: string): Outcome => ({ outcome: "DENIED_BY_POLICY", message });
 function badReason(note: string | undefined) {
   if (!note || note.length < 3) return "Please give a short reason.";

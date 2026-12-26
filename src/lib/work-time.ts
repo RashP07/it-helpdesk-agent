@@ -46,6 +46,9 @@ function moment(zone: string, asUtc: number) {
   return asUtc - (wall(zone, guess) - guess);
 }
 
+/** The moment a day begins there. */
+export const startOfDay = (zone: string, day: Date) => new Date(moment(zone, +day));
+
 export const isDayOff = (h: Hours, day: Date) => !h.days.has(day.getUTCDay()) || h.holidays.has(isoDay(day));
 
 /** From opening to closing on one day, or null if nobody works. */
