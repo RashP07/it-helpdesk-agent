@@ -12,11 +12,11 @@ import { randomUUID } from "node:crypto";
 import { dbFor, everyRow, type OrgTx, type Prisma } from "@/lib/db";
 import type { CurrentUser } from "@/lib/auth/load-user";
 import { approverWithoutManager } from "@/lib/cover";
-import { addDays, isoDay, readDay, sayDay, todayFor } from "@/lib/days";
+import { addDays, isoDay, readDay, sayDay, todayAt } from "@/lib/days";
 import { ROLES, type Risk, type Role } from "@/lib/domain";
 import { decideAccess } from "@/lib/permissions";
 import { EMAIL, label } from "@/lib/text";
-import { openInstall, openTicket } from "@/lib/tickets";
+import { describeTicket, openInstall, openTicket } from "@/lib/tickets";
 
 /** Who makes the change: an IT admin on the People page, the HR system through the webhook, or a date that came. */
 type System<T extends "HR_SYNC" | "SCHEDULE"> = { id: T; role: T; name: string; org: CurrentUser["org"] };
@@ -52,8 +52,8 @@ type Op =
   | { t: "unassign"; ticketId: string }
   | { t: "dropTicket"; ticketId: string; note: string }
   | { t: "rerouteTicket"; ticketId: string; approverId: string }
-  | { t: "describeTicket"; ticketId: string; description: string }
-  | { t: "ticket"; title: string; description: string; category: string; priority: string; requesterId: string }
+  | { t: "describeTicket"; ticketId: string; description: string; neededBy: Date | null }
+  | { t: "ticket"; title: string; description: string; category: string; priority: string; requesterId: string; neededBy?: Date | null }
   | { t: "history"; data: History }
   | { t: "notify"; employeeId: string; text: string };
 
@@ -205,7 +205,7 @@ export async function planJoin(c: OrgTx, actor: Actor, input: JoinInput): Promis
   if (input.role === "IT_ADMIN" && isHr(actor) && !(planned && back?.role === "IT_ADMIN")) errors.push(HR_NO_ADMINS);
   const managerError = await checkManager(c, input.managerId, null);
   if (managerError) errors.push(managerError);
-  const today = await todayFor(c);
+  const today = await todayAt(c, input.location);
   const wanted = input.startsOn ? readDay(input.startsOn) : null;
   if (input.startsOn && !wanted) errors.push("The first day isn't a real date.");
   const startsOn = wanted && wanted > today ? wanted : null; // null: they start now
@@ -232,6 +232,14 @@ export async function planJoin(c: OrgTx, actor: Actor, input: JoinInput): Promis
   if (!planned) {
     ops.push({ ...laptopTicket({ name, email, title, returning, office: office!, department: dept!.name, devices: back?.devices ?? [] }), requesterId: personId(actor) ?? id });
     changes.push("Open a ticket for IT to prepare a laptop");
+  } else if (planned > today) {
+    // They start earlier than IT was told.
+    const open = await openLaptopTicket(c, back!.email);
+    const ticket = laptopTicket({ name, email, title, returning, office: office!, department: dept!.name, startsOn: today, devices: back!.devices });
+    if (open) {
+      ops.push({ t: "describeTicket", ticketId: open.id, description: ticket.description, neededBy: today });
+      changes.push(`Update IT's laptop ticket #${open.number}: it's needed now`);
+    }
   }
   if (input.role !== "EMPLOYEE") changes.push(`They can open the Approvals page as ${ROLE_LABEL[input.role]}`);
   ops.push({ t: "history", data: { employeeId: id, event: returning ? "REJOINED" : "JOINED", newTitle: title, newRole: input.role, newDepartmentId: input.departmentId, newManagerId: input.managerId, newLocation: input.location } });
@@ -255,7 +263,7 @@ type Laptop = { name: string; email: string; title: string; returning: boolean; 
 const LAPTOP_TITLE = "prepare a laptop for ";
 function laptopTicket(p: Laptop) {
   return {
-    t: "ticket" as const, category: "HARDWARE", priority: "HIGH",
+    t: "ticket" as const, category: "HARDWARE", priority: "HIGH", neededBy: p.startsOn ?? null,
     title: `${p.returning ? "Rejoiner" : "New joiner"}: ${LAPTOP_TITLE}${p.name}`,
     description: `${p.name} joins ${p.department} as ${p.title} (${p.office})${p.startsOn ? ` on ${sayDay(p.startsOn)}` : ""}. Work email: ${p.email}. Prepare and ship a laptop and set up their accounts.${p.devices.length ? ` Still recorded with them from before: ${p.devices.map((d) => `${d.model} (${d.serial})`).join(", ")}.` : ""}`,
   };
@@ -286,7 +294,7 @@ async function planLater(c: OrgTx, actor: Actor, input: JoinInput, p: Later): Pr
   } else {
     const open = await openLaptopTicket(c, p.back!.email);
     if (open && open.description !== ticket.description) {
-      ops.push({ t: "describeTicket", ticketId: open.id, description: ticket.description });
+      ops.push({ t: "describeTicket", ticketId: open.id, description: ticket.description, neededBy: ticket.neededBy });
       changes.push(`Update IT's laptop ticket #${open.number}`);
     }
   }
@@ -302,7 +310,7 @@ async function planLater(c: OrgTx, actor: Actor, input: JoinInput, p: Later): Pr
 /** Their first day has come. Planned from what's on their record now, so a change made since then counts. */
 export async function planStart(c: OrgTx, actor: Actor, id: string): Promise<Plan> {
   const e = await c.employee.findUnique({ where: { id } });
-  if (!e || e.active || !e.startsOn || e.startsOn > (await todayFor(c))) return { errors: ["The start date was changed."], changes: [], ops: [] };
+  if (!e || e.active || !e.startsOn || e.startsOn > (await todayAt(c, e.location))) return { errors: ["The start date was changed."], changes: [], ops: [] };
   const noManager = await checkManager(c, e.managerId, null); // they may have left, or stopped being a manager
   const plan = await planJoin(c, actor, {
     name: e.name, email: e.email, title: e.title, role: e.role as Role, departmentId: e.departmentId, managerId: noManager ? null : e.managerId, location: e.location,
@@ -692,7 +700,7 @@ async function planCancelStart(c: OrgTx, actor: Actor, e: Prisma.EmployeeGetPayl
 /** Their last day has come and gone. */
 export async function planEnd(c: OrgTx, actor: Actor, id: string): Promise<Plan> {
   const e = await c.employee.findUnique({ where: { id } });
-  if (!e?.active || !e.endsOn || e.endsOn >= (await todayFor(c))) return { errors: ["The last day was changed."], changes: [], ops: [] };
+  if (!e?.active || !e.endsOn || e.endsOn >= (await todayAt(c, e.location))) return { errors: ["The last day was changed."], changes: [], ops: [] };
   return planLeave(c, actor, { employeeId: id });
 }
 
@@ -713,7 +721,7 @@ export async function planLastDay(c: OrgTx, actor: Actor, input: LastDayInput): 
   if (!input.endsOn) return e.endsOn ? { errors: [], changes: [`${e.name} has no last day any more. They stay until someone offboards them`], ops: update(null) } : no("There's no last day to remove.");
 
   const day = readDay(input.endsOn);
-  const error = lastDayError(day, e.startsOn ?? (await todayFor(c)));
+  const error = lastDayError(day, e.startsOn ?? (await todayAt(c, e.location)));
   if (error || !day) return no(error ?? "The last day isn't a real date.");
   if (e.orgAdmin && (await c.employee.count({ where: { orgAdmin: true, active: true, id: { not: e.id } } })) === 0) return no("This is the last company admin; make someone else one on the Settings page first.");
   if (e.active && e.role === "IT_ADMIN" && (await itAdminCount(c, e.id)) === 0) return no("This is the last IT admin; make someone else an IT admin first.");
@@ -775,10 +783,10 @@ export async function run(tx: OrgTx, actor: Actor, ops: Op[]) {
         await tx.ticket.update({ where: { id: op.ticketId }, data: { approverId: op.approverId } });
         break;
       case "describeTicket":
-        await tx.ticket.update({ where: { id: op.ticketId }, data: { description: op.description } });
+        await describeTicket(tx, op.ticketId, op.description, op.neededBy);
         break;
       case "ticket":
-        await openTicket(tx, { title: op.title, description: op.description, category: op.category, priority: op.priority, requesterId: op.requesterId });
+        await openTicket(tx, { title: op.title, description: op.description, category: op.category, priority: op.priority, requesterId: op.requesterId, neededBy: op.neededBy });
         break;
       case "history":
         await tx.roleHistory.create({ data: { ...op.data, source: isSystem(actor) ? actor.id : "PEOPLE_PAGE", changedById: personId(actor) } });

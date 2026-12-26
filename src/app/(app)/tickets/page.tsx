@@ -1,9 +1,15 @@
 import { Suspense } from "react";
+import Link from "next/link";
 import { Badge, Card, CardText, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components";
 import { requirePage } from "@/lib/auth/current-user";
+import { dbFor } from "@/lib/db";
+import type { TicketPriority } from "@/lib/domain";
+import { isStopped, loadRules, progress, wasLate, type Rules } from "@/lib/ticket-clock";
 import { ticketStatus, ticketsFinished, ticketsToDo } from "@/lib/tickets";
+import { sayMins, sayMoment } from "@/lib/work-time";
 import { Loading, NoAccess, PageShell } from "../page-shell";
-import { TicketButtons } from "./ticket-buttons";
+import { TEXT_LINK } from "../people";
+import { KeepFresh, Priority, TicketButtons } from "./ticket-buttons";
 
 export default function TicketsPage() {
   return (
@@ -15,19 +21,33 @@ export default function TicketsPage() {
   );
 }
 
-const PRIORITY_TONE = { LOW: "neutral", MEDIUM: "neutral", HIGH: "warning", URGENT: "danger" } as const;
 const day = (d: Date) => d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
-const words = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
+
+type Timed = Awaited<ReturnType<typeof ticketsToDo>>[number];
+/** Its status and the time left, in working time, with the moment it's due under it. */
+function TimeLeft({ t, rules, status }: { t: Timed; rules: Rules; status: React.ReactNode }) {
+  if (isStopped(t)) return <>{status}<div className="mt-1 text-caption text-ink-3">Since {sayMoment(rules.hours.zone, t.pausedAt!)}</div></>;
+  const p = progress(rules, t);
+  if (!p) return status;
+  const time = sayMins(p.mins, p.day);
+  return (
+    <>
+      <span className="flex flex-wrap gap-1">{status}<Badge className="whitespace-nowrap" tone={p.state === "late" ? "danger" : p.state === "soon" ? "warning" : "neutral"}>{p.state === "late" ? `${time} late` : `${time} left`}</Badge></span>
+      <div className="mt-1 text-caption text-ink-3">{t.neededBy ? "Needed" : "Due"} {sayMoment(rules.hours.zone, t.dueAt!)}</div>
+    </>
+  );
+}
 
 async function TicketsContent() {
   const { user, allowed } = await requirePage("tickets");
   if (!allowed) return <NoAccess page="Tickets" role={user.role} />;
 
-  const [todo, finished] = await Promise.all([ticketsToDo(user), ticketsFinished(user)]);
+  const [todo, finished, rules] = await Promise.all([ticketsToDo(user), ticketsFinished(user), loadRules(dbFor(user.org.id))]);
 
   return (
     <>
-      <p className="text-ink-2">Work for the IT team. Requests for something new only appear here after the manager has approved them; problems come straight here.</p>
+      <p className="text-ink-2">Work for the IT team. Requests for something new only appear here after the manager has approved them; problems come straight here. The time left counts working hours only. <Link className={TEXT_LINK} href="/tickets/report">See what was late</Link>.</p>
+      <KeepFresh />
 
       <section className="flex flex-col gap-3">
         <h2 className="font-heading">To do</h2>
@@ -49,9 +69,9 @@ async function TicketsContent() {
                 const status = ticketStatus(t);
                 return (
                   <TableRow key={t.id}>
-                    <TableCell className="min-w-56">
+                    <TableCell className="min-w-48 whitespace-normal">
                       <span className="mono text-ink-3">#{t.number}</span> {t.title}
-                      <div className="mt-1 break-words whitespace-pre-line text-caption text-ink-3">{t.description}</div>
+                      <div className="mt-1 wrap-anywhere whitespace-pre-line text-caption text-ink-3">{t.description}</div>
                       {t.approver && <div className="mt-1 text-caption text-ink-3">Approved by {t.approver.name}</div>}
                     </TableCell>
                     <TableCell>
@@ -59,15 +79,16 @@ async function TicketsContent() {
                       <div className="text-caption text-ink-3">{t.requester.department.name}</div>
                     </TableCell>
                     <TableCell>
-                      <Badge tone={PRIORITY_TONE[t.priority as keyof typeof PRIORITY_TONE] ?? "neutral"}>{words(t.priority)}</Badge>
+                      <Priority key={t.priority} ticketId={t.id} number={t.number} value={t.priority as TicketPriority} />
                       <div className="mt-1 whitespace-nowrap text-caption text-ink-3">{day(t.createdAt)}</div>
                     </TableCell>
-                    <TableCell>
-                      <Badge tone={status.tone}>{t.status === "OPEN" ? "Open" : "In progress"}</Badge>
+                    <TableCell className="min-w-36 whitespace-normal">
+                      <TimeLeft t={t} rules={rules} status={<Badge tone={status.tone}>{t.pausedAt ? "On hold" : t.status === "OPEN" ? "Open" : "In progress"}</Badge>} />
                       {t.assignee && <div className="mt-1 text-caption text-ink-3">{t.assignee.name}</div>}
+                      {t.pauseNote && <div className="mt-1 text-caption text-ink-3">{t.pauseNote}</div>}
                     </TableCell>
                     <TableCell className="w-px whitespace-nowrap">
-                      <TicketButtons ticketId={t.id} number={t.number} started={t.status !== "OPEN"} installApp={t.installApp?.name} request={!!(t.installAppId || t.approverId)} requester={t.requester.name} />
+                      <TicketButtons ticketId={t.id} number={t.number} started={t.status !== "OPEN"} onHold={!!t.pausedAt} installApp={t.installApp?.name} request={!!(t.installAppId || t.approverId)} requester={t.requester.name} />
                     </TableCell>
                   </TableRow>
                 );
@@ -97,12 +118,12 @@ async function TicketsContent() {
                 const status = ticketStatus(t);
                 return (
                   <TableRow key={t.id}>
-                    <TableCell className="min-w-56"><span className="mono text-ink-3">#{t.number}</span> {t.title}</TableCell>
+                    <TableCell className="min-w-56 whitespace-normal"><span className="mono text-ink-3">#{t.number}</span> {t.title}</TableCell>
                     <TableCell>{t.requester.name}</TableCell>
                     <TableCell>{t.assignee?.name ?? ""}</TableCell>
                     <TableCell className="whitespace-nowrap">{t.resolvedAt ? day(t.resolvedAt) : ""}</TableCell>
-                    <TableCell>
-                      <Badge tone={status.tone}>{status.text}</Badge>
+                    <TableCell className="min-w-36 whitespace-normal">
+                      <span className="flex flex-wrap gap-1"><Badge tone={status.tone}>{status.text}</Badge>{wasLate(t) && <Badge tone="danger">Late</Badge>}</span>
                       {t.closeNote && <div className="mt-1 text-caption text-ink-3">{t.closeNote}</div>}
                     </TableCell>
                   </TableRow>

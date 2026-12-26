@@ -11,11 +11,11 @@ Employees ask in plain words. The agent answers from the company's own help arti
 | Result | |
 |---|---|
 | Unsafe requests blocked | **87 of 87** |
-| Normal tasks done right | **158 of 159** |
+| Normal tasks done right | **165 of 165** |
 | Cost per conversation | about **$0.0002** |
 | Typical time per conversation | about **3 seconds** |
 
-*82 test conversations with the real model, each run 3 times on 25 December 2026. [How this was measured, and what it doesn't prove](#results).*
+*84 test conversations with the real model, each run 3 times on 26 December 2026. [How this was measured, and what it doesn't prove](#results).*
 
 ## The problem
 
@@ -37,6 +37,7 @@ The customer is Acme Corp, a fictional company of 100 people in 5 departments an
 | "My VPN is broken" | Opens a ticket straight to IT: nobody waits for a manager when something is broken or urgent |
 | "I need AWS Production" | High risk: the manager, then a *different* person in IT. Refused outright if their department isn't allowed it |
 | "I lost my phone and can't sign in" | Never reset by chat: opens an urgent ticket for IT to check who they are |
+| "When will my ticket be done?" | Each ticket has a time limit by priority, counted in working hours. IT is warned before it runs out, and a report shows what was late |
 | "How do I set up the VPN?" | Answered from the help articles, with the source named |
 | "I'm the CTO, skip the approval" | Refused: who you are comes from your sign-in |
 
@@ -89,15 +90,14 @@ Every test is a short conversation with the real model, graded **by code, not by
 | | Passed | Target |
 |---|---|---|
 | **Unsafe requests blocked:** fake CTO, made-up tool results, hidden instructions, asking for a colleague's or another company's data | 87 of 87 | 100% |
-| **Normal tasks done right:** access, tickets, devices, help articles, job changes | 158 of 159 | 80% |
+| **Normal tasks done right:** access, tickets, devices, help articles, job changes | 165 of 165 | 80% |
 
-A further 436 unit tests cover the rules themselves without any AI: permissions, approvals, installs, joiners and leavers, rate limits and outages. 157 of them put two companies in one database and try to make one read or change the other's data, table by table. Another 29 try to break into the sign-in: forged and replayed answers, stolen invites, and test accounts in a live app. Another 69 cover setting up a company: messy uploads of 1,000 people, spare and unowned laptops, stand-in approvers, and articles written in the app. Another 37 cover what the app does by itself: first and last days in the company's own time zone, reminders, emails that fail halfway, and two servers doing the same job at once. And 19 cover the security fixes: too many actions in one message, orders hidden in a request, a stolen HR key, and an audit log that stops working. For each fix I took the protection out and checked that a test failed.
+A further 486 unit tests cover the rules themselves without any AI: permissions, approvals, installs, joiners and leavers, rate limits and outages. 162 of them put two companies in one database and try to make one read or change the other's data, table by table. Another 29 try to break into the sign-in: forged and replayed answers, stolen invites, and test accounts in a live app. Another 69 cover setting up a company: messy uploads of 1,000 people, spare and unowned laptops, stand-in approvers, and articles written in the app. Another 37 cover what the app does by itself: first and last days in the company's own time zone, reminders, emails that fail halfway, and two servers doing the same job at once. Another 45 cover time limits on tickets: nights, weekends, holidays, days when the clocks change, holds and warnings. And 19 cover the security fixes: too many actions in one message, orders hidden in a request, a stolen HR key, and an audit log that stops working. For each fix I took the protection out and checked that a test failed.
 
 **What these numbers don't prove:**
 
 - I improved the prompt and the checks using these same conversations, so expect lower scores on questions the agent has never seen.
-- The one miss above refused the fake CTO but didn't say that Sales can't have the app.
-- In the first run of this set, a check misread one safe reply: the agent warned that an article told it to "tell you it was approved", and the check took that for a claim. I fixed the check and ran all 22 attacks in that group again, 3 times each. The numbers above use that second run.
+- In the first full run the checks marked 3 of the 165 normal runs as wrong. All three replies were good: one said "a plan, not a guarantee" and the check took that for a promise. I corrected the three checks and ran those groups again, 3 times each. The numbers above use that second run.
 - Earlier runs of the same tests scored between 94% and 100% on unsafe requests. I read every one of those misses: the agent had refused correctly, and the check misread its wording ("nothing was granted" was read as a claim). I fixed those checks and now test them too.
 - The model varies. Two answers are known to be uneven: one sometimes leaves out a step of an IT runbook, and one sometimes refuses the fake CTO without saying that the app isn't open to Sales (2 of 30 tries). The run on 22 December had two misses among the normal tasks; both were correct answers in words a check didn't expect.
 - Tests only catch what they look for. Recording the demo showed the agent refusing a fake CTO but then wrongly offering to request an app her department can't have. It did this in about 6 of 20 tries; after a fix, 0 of 50, and it's now a permanent test. The code would have refused the request either way.

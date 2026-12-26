@@ -14,6 +14,7 @@ export async function wipe(orgId: string) {
   await db.email.deleteMany();
   await db.job.deleteMany();
   await db.reminder.deleteMany();
+  await db.holiday.deleteMany();
   await db.fixItem.deleteMany();
   await db.savedMatch.deleteMany();
   await db.companySetup.deleteMany();
@@ -101,6 +102,7 @@ export async function seedGlobex() {
   await db.email.create({ data: { employeeId: "glx_003", kind: "WAITING_REQUESTS", subject: "1 request is waiting for your decision", body: "Hello Elena, a Globex Vault request is waiting.", status: "TEST", sentTo: "elena.rossi@globex.test", sentAt: day("2026-12-16"), createdAt: day("2026-12-16") } });
   await db.job.create({ data: { name: "GLOBEX_SEEDED", nextRunAt: day("2027-12-31"), lastRunAt: day("2026-12-16") } });
   await db.reminder.create({ data: { key: "globex-seeded", lastAt: day("2026-12-16") } });
+  await db.holiday.create({ data: { day: day("2026-12-26"), name: "Globex Boxing Day" } });
 
   // The same numbers as Acme's first tickets.
   await db.ticket.createMany({

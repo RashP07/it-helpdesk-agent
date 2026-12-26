@@ -5,6 +5,9 @@ import { requirePage } from "@/lib/auth/current-user";
 import { statusText, stepOf } from "@/lib/approvals";
 import { withStandIn } from "@/lib/cover";
 import { ticketStatus } from "@/lib/tickets";
+import { zoneAt } from "@/lib/days";
+import { isStopped, STILL_OPEN } from "@/lib/ticket-clock";
+import { sayMoment } from "@/lib/work-time";
 import { Loading, NoAccess, PageShell } from "../page-shell";
 import { MarkRead } from "./mark-read";
 
@@ -24,19 +27,33 @@ const PRIORITY_TONE = { LOW: "neutral", MEDIUM: "neutral", HIGH: "warning", URGE
 const day = (d: Date) => d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 const words = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
 
+/** When IT should be done with it, on the clock of the person's own office. */
+function When({ t, zone }: { t: { status: string; dueAt: Date | null; pausedAt: Date | null; pauseNote: string | null; neededBy: Date | null }; zone: string }) {
+  if (!STILL_OPEN.includes(t.status)) return null;
+  const late = !!t.dueAt && t.dueAt <= new Date();
+  const text = isStopped(t) ? null : !t.dueAt ? null : late ? `IT planned to finish it by ${sayMoment(zone, t.dueAt)}. It's taking longer.` : `IT plans to finish it by ${sayMoment(zone, t.dueAt)}.`;
+  return (
+    <>
+      {t.pausedAt && t.pauseNote && <div className="mt-1 text-caption text-ink-3">{t.pauseNote}</div>}
+      {text && <div className="mt-1 text-caption text-ink-3">{text}</div>}
+    </>
+  );
+}
+
 async function RequestsContent() {
   const { user, allowed } = await requirePage("requests");
   if (!allowed) return <NoAccess page="My requests" role={user.role} />;
 
   const db = dbFor(user.org.id);
   // Only what this person asked for. Nobody sees anyone else's requests or tickets here.
-  const [access, tickets] = await Promise.all([
+  const [access, tickets, zone] = await Promise.all([
     db.approval.findMany({
       where: { requesterId: user.id },
       include: { app: true, approver: withStandIn, managerApprovedBy: true, decidedBy: true, installTicket: true },
       orderBy: { createdAt: "desc" },
     }),
     db.ticket.findMany({ where: { requesterId: user.id }, include: { approver: withStandIn }, orderBy: { createdAt: "desc" } }),
+    zoneAt(db, user.location),
   ]);
   const updates = await db.notification.findMany({ where: { employeeId: user.id }, orderBy: { createdAt: "desc" }, take: 8 });
   const unread = updates.filter((u) => !u.readAt).length;
@@ -94,7 +111,7 @@ async function RequestsContent() {
                       {itStep && <div className="text-caption text-ink-3">{a.managerApprovedBy?.name} approved</div>}
                     </TableCell>
                     <TableCell>{day(a.createdAt)}</TableCell>
-                    <TableCell>
+                    <TableCell className="min-w-44 whitespace-normal">
                       {install ? (
                         <>
                           <Badge tone={install.tone}>{install.text}</Badge>
@@ -141,8 +158,9 @@ async function RequestsContent() {
                     <Badge tone={PRIORITY_TONE[t.priority as keyof typeof PRIORITY_TONE] ?? "neutral"}>{words(t.priority)}</Badge>
                   </TableCell>
                   <TableCell>{day(t.createdAt)}</TableCell>
-                  <TableCell>
+                  <TableCell className="min-w-44 whitespace-normal">
                     <Badge tone={ticketStatus(t).tone}>{ticketStatus(t).text}</Badge>
+                    <When t={t} zone={zone} />
                     {t.closeNote && <div className="mt-1 text-caption text-ink-3">{t.closeNote}</div>}
                   </TableCell>
                 </TableRow>

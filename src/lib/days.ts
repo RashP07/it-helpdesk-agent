@@ -36,11 +36,8 @@ export const zoneOf = async (c: OrgTx) => (await c.companySetup.findFirst({ sele
 /** Which day it is now at this company. */
 export const todayFor = async (c: OrgTx, now = new Date()) => localTime(await zoneOf(c), now).today;
 
-/** Saturday and Sunday don't count as waiting. */
-export const isWeekend = (day: Date) => day.getUTCDay() === 0 || day.getUTCDay() === 6;
-/** How many working days have started after `from`, up to and including `to`. Friday to Monday is 1. */
-export function workingDaysBetween(from: Date, to: Date) {
-  let n = 0;
-  for (let d = addDays(from, 1); d <= to && n < 1000; d = addDays(d, 1)) if (!isWeekend(d)) n++;
-  return n;
-}
+/** The time zone of an office: its own, or else the company's. */
+export const zoneAt = async (c: OrgTx, officeId: string) =>
+  (await c.office.findFirst({ where: { id: officeId }, select: { timeZone: true } }))?.timeZone ?? (await zoneOf(c));
+/** Which day it is now where someone works. Decides when their first day begins and their last day is over. */
+export const todayAt = async (c: OrgTx, officeId: string, now = new Date()) => localTime(await zoneAt(c, officeId), now).today;

@@ -2,6 +2,7 @@
 export const JOBS = {
   DATES: { label: "First and last days", everyMinutes: 5 },
   REMINDERS: { label: "Reminders about waiting requests", everyMinutes: 30 },
+  TICKET_TIMES: { label: "Time limits on tickets", everyMinutes: 5 },
   INVITES: { label: "Reminders about unused invites", everyMinutes: 60 },
   EMAIL: { label: "Emails", everyMinutes: 1 },
 } as const;

@@ -16,7 +16,7 @@ import { DAY_MS } from "@/lib/days";
 import { dbFor, type OrgTx } from "@/lib/db";
 import { label } from "@/lib/text";
 
-export type EmailKind = "INVITE" | "INVITE_REMINDER" | "WAITING_REQUESTS" | "LAST_DAY";
+export type EmailKind = "INVITE" | "INVITE_REMINDER" | "WAITING_REQUESTS" | "LAST_DAY" | "TICKET_TIMES";
 /** Sends one email, or throws. Says whether it really went out, or was only kept here for testing. */
 export type Sender = (mail: { to: string; subject: string; text: string }) => Promise<"SENT" | "TEST">;
 

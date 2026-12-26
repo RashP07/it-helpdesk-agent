@@ -2,12 +2,14 @@ import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createInvite, readInvite, resetSignIn, signInWith, TEST_ISSUER } from "@/lib/auth/accounts";
 import { loadUser, type CurrentUser } from "@/lib/auth/load-user";
-import { addDays, isoDay, localTime, readDay, workingDaysBetween } from "@/lib/days";
+import { addDays, isoDay, localTime, readDay } from "@/lib/days";
+import { DEFAULT_HOURS, makeHours, workingDaysBetween } from "@/lib/work-time";
 import { allCompaniesDb, dbFor } from "@/lib/db";
 import { deliverEmails, emailOn, type Sender } from "@/lib/email";
 import { inviteMany, inviteOverview } from "@/lib/invite-many";
 import { runDates } from "@/lib/jobs/dates";
 import { remindInvited, remindWaiting } from "@/lib/jobs/reminders";
+import { JOBS } from "@/lib/jobs/names";
 import { runJob, tick } from "@/lib/jobs/runner";
 import { applyJoin, applyLastDay, applyLeave, applyMove, hrSync, planJoin, type JoinInput } from "@/lib/jml";
 import { makeHrKey, removeOffice, setTimeZone } from "@/lib/settings";
@@ -71,8 +73,9 @@ describe("days", () => {
     expect(localTime("UTC", at("2027-01-05T00:10:00Z")).hour).toBe(0);
   });
   it("counts working days, and refuses days that don't exist", () => {
-    expect(workingDaysBetween(at("2027-01-01"), at("2027-01-04"))).toBe(1); // Friday to Monday
-    expect(workingDaysBetween(at("2027-01-04"), at("2027-01-06"))).toBe(2);
+    const week = makeHours(DEFAULT_HOURS);
+    expect(workingDaysBetween(week, at("2027-01-01"), at("2027-01-04"))).toBe(1); // Friday to Monday
+    expect(workingDaysBetween(week, at("2027-01-04"), at("2027-01-06"))).toBe(2);
     expect(readDay("2027-02-30")).toBeNull();
     expect(readDay("tomorrow")).toBeNull();
   });
@@ -514,12 +517,12 @@ describe("the job runner", () => {
     // The others in this database get jobs that aren't due, so this test leaves them alone.
     const far = addDays(new Date(), 3000);
     const others = (await allCompaniesDb.organization.findMany()).filter((o) => o.id !== org.id);
-    for (const o of others) for (const name of ["DATES", "REMINDERS", "INVITES", "EMAIL"]) await dbFor(o.id).job.create({ data: { name, nextRunAt: far } }).catch(() => dbFor(o.id).job.updateMany({ where: { name }, data: { nextRunAt: far } }));
+    for (const o of others) for (const name of Object.keys(JOBS)) await dbFor(o.id).job.create({ data: { name, nextRunAt: far } }).catch(() => dbFor(o.id).job.updateMany({ where: { name }, data: { nextRunAt: far } }));
     const p = await person();
     await setDates(p.id, { endsOn: ago(1) });
     await tick();
     expect((await get(p.id)).active).toBe(false);
-    expect(await db.job.count()).toBe(4);
+    expect(await db.job.count()).toBe(Object.keys(JOBS).length);
     for (const o of others) await dbFor(o.id).job.deleteMany({ where: { nextRunAt: far } });
   });
 });

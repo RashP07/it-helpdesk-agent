@@ -1,7 +1,7 @@
 // First days and last days. The rules of joining and leaving are in jml.ts; this finds who's due.
 
 import type { CurrentUser } from "@/lib/auth/load-user";
-import { addDays, sayDay, todayFor } from "@/lib/days";
+import { addDays, localTime, sayDay, zoneOf } from "@/lib/days";
 import { dbFor, type OrgTx } from "@/lib/db";
 import { greet, writeEmails } from "@/lib/email";
 import { applyEnd, applyStart, planEnd, planStart, schedule } from "@/lib/jml";
@@ -12,7 +12,11 @@ const NOTICE_DAYS = 7;
 
 export async function runDates(org: CurrentUser["org"], now = new Date()) {
   const db = dbFor(org.id);
-  const today = await todayFor(db, now);
+  // It can be tomorrow already at one office and still today at another. Each person goes by their own office.
+  const [company, offices] = await Promise.all([zoneOf(db), db.office.findMany({ select: { id: true, timeZone: true } })]);
+  const days = new Map(offices.map((o) => [o.id, localTime(o.timeZone ?? company, now).today]));
+  const todayOf = (e: { location: string }) => days.get(e.location) ?? localTime(company, now).today;
+  const latest = new Date(Math.max(+localTime(company, now).today, ...[...days.values()].map(Number)));
   let broken = 0;
   const one = async (e: { id: string; name: string }, key: string, plan: typeof planStart, act: typeof applyStart, what: string) => {
     try {
@@ -31,19 +35,20 @@ export async function runDates(org: CurrentUser["org"], now = new Date()) {
   };
 
   // Last days first: someone's place may be needed by the person who starts.
-  const ending = await db.employee.findMany({ where: { active: true, endsOn: { lt: today } }, orderBy: { endsOn: "asc" }, take: AT_ONCE, select: { id: true, name: true } });
-  for (const e of ending) await one(e, `end-failed:${e.id}`, planEnd, applyEnd, "should have been offboarded after their last day");
+  const ending = await db.employee.findMany({ where: { active: true, endsOn: { lt: latest } }, orderBy: { endsOn: "asc" }, take: AT_ONCE, select: { id: true, name: true, location: true, endsOn: true } });
+  for (const e of ending) if (e.endsOn! < todayOf(e)) await one(e, `end-failed:${e.id}`, planEnd, applyEnd, "should have been offboarded after their last day");
 
-  const starting = await db.employee.findMany({ where: { active: false, startsOn: { lte: today } }, orderBy: { startsOn: "asc" }, take: AT_ONCE, select: { id: true, name: true } });
+  const starting = await db.employee.findMany({ where: { active: false, startsOn: { lte: latest } }, orderBy: { startsOn: "asc" }, take: AT_ONCE, select: { id: true, name: true, location: true, startsOn: true } });
   for (const e of starting) {
-    if (await one(e, `start-failed:${e.id}`, planStart, applyStart, "should have started")) {
+    if (e.startsOn! <= todayOf(e) && await one(e, `start-failed:${e.id}`, planStart, applyStart, "should have started")) {
       await tellAdmins(db, `${e.name} started. They can't sign in until you invite them: open their page, or use Invite people.`, e.id);
     }
   }
 
   // A week's notice, so nobody loses access because a contract was renewed and the date wasn't.
-  const soon = await db.employee.findMany({ where: { active: true, endsOn: { gte: today, lte: addDays(today, NOTICE_DAYS) } }, orderBy: { endsOn: "asc" }, take: AT_ONCE, select: { id: true, name: true, endsOn: true } });
+  const soon = await db.employee.findMany({ where: { active: true, endsOn: { gte: addDays(latest, -1), lte: addDays(latest, NOTICE_DAYS) } }, orderBy: { endsOn: "asc" }, take: AT_ONCE, select: { id: true, name: true, location: true, endsOn: true } });
   for (const e of soon) {
+    if (e.endsOn! < todayOf(e) || e.endsOn! > addDays(todayOf(e), NOTICE_DAYS)) continue;
     await db.$transaction(async (tx) => {
       // The date is in the key: a new date gets its own notice.
       if (!(await remindOnce(tx, `last-day:${e.id}:${+e.endsOn!}`, { now, everyMs: 0, max: 1 }))) return;

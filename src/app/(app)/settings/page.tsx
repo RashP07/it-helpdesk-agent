@@ -6,8 +6,11 @@ import { dbFor } from "@/lib/db";
 import { localTime, sayDay } from "@/lib/days";
 import type { Risk } from "@/lib/domain";
 import { JOBS, type JobName } from "@/lib/jobs/names";
+import { DEFAULT_LIMITS } from "@/lib/ticket-clock";
+import { DEFAULT_HOURS, sayTime } from "@/lib/work-time";
 import { Loading, NoAccess, PageShell } from "../page-shell";
 import { TEXT_LINK } from "../people";
+import { Holidays, Limits, WorkHours } from "./hours";
 import { Admins, Apps, BackupApprover, HrKey, NameList, TimeZone } from "./forms";
 
 export default function SettingsPage() {
@@ -27,7 +30,7 @@ async function Content() {
   if (!allowed) return <NoAccess page="Settings" role={user.role} />;
 
   const db = dbFor(user.org.id);
-  const [inDepartment, inOffice, admins, setup, offices, departments, apps, hrKey, lastEvent, jobs] = await Promise.all([
+  const [inDepartment, inOffice, admins, setup, offices, departments, apps, hrKey, lastEvent, jobs, holidays] = await Promise.all([
     db.employee.groupBy({ by: ["departmentId"], where: { active: true }, _count: true }),
     db.employee.groupBy({ by: ["location"], where: { active: true }, _count: true }),
     db.employee.findMany({ where: { active: true, orgAdmin: true }, orderBy: { name: "asc" }, select: { id: true, name: true, title: true } }),
@@ -38,9 +41,14 @@ async function Content() {
     db.hrKey.findFirst({ include: { createdBy: { select: { name: true } } } }),
     db.hrEvent.findFirst({ orderBy: { createdAt: "desc" } }),
     db.job.findMany(),
+    db.holiday.findMany({ orderBy: { day: "asc" } }),
   ]);
   const zone = setup?.timeZone ?? "UTC";
   const { today, hour } = localTime(zone);
+  const work = setup ?? DEFAULT_HOURS;
+  const limits = setup
+    ? { urgent: setup.hoursUrgent, high: setup.hoursHigh, medium: setup.hoursMedium, low: setup.hoursLow, allHours: setup.urgentAllHours }
+    : { urgent: DEFAULT_LIMITS.URGENT, high: DEFAULT_LIMITS.HIGH, medium: DEFAULT_LIMITS.MEDIUM, low: DEFAULT_LIMITS.LOW, allHours: DEFAULT_LIMITS.allHours };
   const day = (d: Date) => d.toISOString().slice(0, 10);
   const depts = departments.map((d) => ({ id: d.id, name: d.name, note: count(inDepartment.find((g) => g.departmentId === d.id)?._count ?? 0) }));
 
@@ -56,8 +64,8 @@ async function Content() {
       <Section title="Departments" lead="App rules can be limited to a department.">
         <NameList kind="department" items={depts} />
       </Section>
-      <Section title="Offices" lead="Where people work.">
-        <NameList kind="office" items={offices.map((o) => ({ id: o.id, name: o.name, note: count(inOffice.find((g) => g.location === o.id)?._count ?? 0) }))} />
+      <Section title="Offices" lead="Where people work. An office in another country can have its own time zone.">
+        <NameList kind="office" items={offices.map((o) => ({ id: o.id, name: o.name, timeZone: o.timeZone, note: count(inOffice.find((g) => g.location === o.id)?._count ?? 0) }))} />
       </Section>
       <Section title="Company admins" lead="They can change this page and invite people. It's separate from being an IT admin.">
         <Admins
@@ -68,8 +76,20 @@ async function Content() {
       <Section title="Backup approver" lead="Decides requests from people who have no manager, such as you. Never their own. Without one, an IT admin decides.">
         <BackupApprover current={setup?.backupApprover ? { id: setup.backupApprover.id, name: setup.backupApprover.name, note: setup.backupApprover.title } : null} />
       </Section>
-      <Section title="Time zone" lead="Decides when a first day begins and a last day is over, and when reminders go out.">
+      <Section title="Time zone" lead="Decides when a first day begins and a last day is over, and what time your working hours are.">
         <TimeZone key={zone} current={zone} now={`${sayDay(today)}, after ${String(hour).padStart(2, "0")}:00`} />
+      </Section>
+      <Section title="Working hours" lead="When IT works. Time limits only count these hours, and reminders only go out then.">
+        <WorkHours key={`${work.workDays} ${work.workFrom} ${work.workUntil}`} days={work.workDays.split(",").map(Number)} from={sayTime(work.workFrom)} until={sayTime(work.workUntil % 1440)} />
+      </Section>
+      <Section title="Holidays" lead="Days nobody works. They don't count towards time limits or waiting requests.">
+        <Holidays
+          coming={holidays.filter((h) => h.day >= today).map((h) => ({ id: h.id, name: h.name, day: sayDay(h.day), weekday: h.day.toLocaleDateString("en-GB", { weekday: "long", timeZone: "UTC" }) }))}
+          past={holidays.filter((h) => h.day < today).length}
+        />
+      </Section>
+      <Section title="Time limits for tickets" lead="How many working hours IT has to finish a ticket. IT gets a warning when three quarters of the time is gone.">
+        <Limits key={JSON.stringify(limits)} current={limits} />
       </Section>
       <Section title="What the app does by itself" lead="These run in the background. If the server was off, they catch up when it's back.">
         <KeyValue layout="stack">

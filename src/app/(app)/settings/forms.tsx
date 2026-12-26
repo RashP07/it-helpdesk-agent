@@ -12,9 +12,9 @@ import type { AppInput } from "@/lib/settings";
 import type { PersonOption } from "../people/actions";
 import { PersonPicker } from "../person-picker";
 import { useRun } from "../use-run";
-import { setTimeZone, addDepartment, addOffice, makeHrKey, removeApp, removeDepartment, removeHrKey, removeOffice, saveApp, setBackupApprover, setOrgAdmin } from "./actions";
+import { setOfficeTimeZone, setTimeZone, addDepartment, addOffice, makeHrKey, removeApp, removeDepartment, removeHrKey, removeOffice, saveApp, setBackupApprover, setOrgAdmin } from "./actions";
 
-type Item = { id: string; name: string; note?: string };
+type Item = { id: string; name: string; note?: string; /** An office's own time zone. */ timeZone?: string | null };
 
 /** The HR system's key: shown once when it's made. `made` says who made the current one, or is null. */
 export function HrKey({ made }: { made: string | null }) {
@@ -89,6 +89,7 @@ export function NameList({ kind, items }: { kind: "office" | "department"; items
             <li key={i.id} className="flex items-center gap-3 px-4 py-2">
               <span className="min-w-0 flex-1 truncate">{i.name}</span>
               <span className="text-small text-ink-3">{i.note}</span>
+              {kind === "office" && <OfficeZone office={i} />}
               <IconButton label={`Remove ${i.name}`} icon={<TrashIcon />} size="sm" disabled={pending} onClick={() => run(() => remove(i.id))} />
             </li>
           ))}
@@ -224,6 +225,33 @@ function AppDialog({ app, departments, trigger }: { app: AppInput; departments: 
           </fieldset>
         )}
       </div>
+    </Dialog>
+  );
+}
+
+const SAME = "same";
+/** For an office in another time zone. */
+function OfficeZone({ office }: { office: Item }) {
+  const [open, setOpen] = useState(false);
+  const [zone, setZone] = useState(office.timeZone ?? SAME);
+  const { pending, run } = useRun();
+  const [all] = useState(() => [{ value: SAME, label: "Same as the company" }, ...[...new Set([...(office.timeZone ? [office.timeZone] : []), "UTC", ...zones()])].map((z) => ({ value: z, label: z.replaceAll("_", " ") }))]);
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => { setOpen(o); if (o) setZone(office.timeZone ?? SAME); }}
+      trigger={<Button variant="ghost" size="sm" aria-label={`Time zone of ${office.name}`}>{office.timeZone ? office.timeZone.split("/").pop()!.replaceAll("_", " ") : "Time zone"}</Button>}
+      title={`Time zone of ${office.name}`}
+      description="Decides when a first day begins and a last day is over for the people there."
+      size="sm"
+      footer={
+        <>
+          <DialogClose render={<Button variant="ghost">Cancel</Button>} />
+          <Button variant="primary" disabled={pending || zone === (office.timeZone ?? SAME)} onClick={() => run(() => setOfficeTimeZone(office.id, zone === SAME ? null : zone), () => setOpen(false))}>Save</Button>
+        </>
+      }
+    >
+      <Combobox label="Time zone" placeholder="Search, for example Kolkata" emptyText="Nothing matches. Try the nearest big city." options={all} value={zone} onValueChange={(z) => z && setZone(z)} />
     </Dialog>
   );
 }

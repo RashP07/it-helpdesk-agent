@@ -3,6 +3,9 @@ import { dbFor } from "@/lib/db";
 import { openTicket, ticketStatus } from "@/lib/tickets";
 import { TICKET_CATEGORIES, TICKET_PRIORITIES, TICKET_STATUSES } from "@/lib/domain";
 import { defineTool } from "../types";
+import { zoneAt } from "@/lib/days";
+import { isStopped, STILL_OPEN } from "@/lib/ticket-clock";
+import { sayMoment } from "@/lib/work-time";
 import { findApprover, withStandIn } from "@/lib/cover";
 
 export const createTicket = defineTool({
@@ -32,15 +35,23 @@ export const createTicket = defineTool({
       };
     }
     const ticket = await openTicket(dbFor(user.org.id), { ...input, requesterId: user.id });
-    return { outcome: "SUCCESS", message: `Ticket #${ticket.number} opened: "${ticket.title}" (${ticket.priority.toLowerCase()} priority).`, data: { number: ticket.number } };
+    return { outcome: "SUCCESS", message: `Ticket #${ticket.number} opened: "${ticket.title}" (${ticket.priority.toLowerCase()} priority).${ticket.dueAt ? ` IT plans to finish it by ${sayMoment(await zoneAt(dbFor(user.org.id), user.location), ticket.dueAt)}.` : ""}`, data: { number: ticket.number } };
   },
 });
+
+/** What the person may know about the time limit. */
+function planned(t: { status: string; dueAt: Date | null; pausedAt: Date | null; pauseNote: string | null; neededBy: Date | null }, zone: string) {
+  if (!STILL_OPEN.includes(t.status)) return {};
+  if (isStopped(t)) return { onHoldBecause: t.pauseNote };
+  return t.dueAt ? { itPlansToFinishBy: sayMoment(zone, t.dueAt), ...(t.dueAt <= new Date() ? { takingLongerThanPlanned: true } : {}) } : {};
+}
 
 export const listMyTickets = defineTool({
   name: "list_my_tickets",
   description: "List the signed-in employee's IT tickets, newest first, optionally filtered by status.",
   input: z.object({ status: z.enum(TICKET_STATUSES).optional() }),
   async run({ status }, { user }) {
+    const zone = await zoneAt(dbFor(user.org.id), user.location);
     const tickets = await dbFor(user.org.id).ticket.findMany({
       where: { requesterId: user.id, ...(status ? { status: status === "OPEN" ? { in: ["OPEN", "AWAITING_APPROVAL"] } : status } : {}) },
       include: { approver: withStandIn },
@@ -50,7 +61,7 @@ export const listMyTickets = defineTool({
     return {
       outcome: "SUCCESS",
       message: tickets.length ? `${tickets.length} ticket(s).` : "No tickets found.",
-      data: tickets.map((t) => ({ number: t.number, title: t.title, status: ticketStatus(t).text, ...(t.closeNote ? { reason: t.closeNote } : {}), priority: t.priority, opened: t.createdAt.toISOString().slice(0, 10) })),
+      data: tickets.map((t) => ({ number: t.number, title: t.title, status: ticketStatus(t).text, ...(t.closeNote ? { reason: t.closeNote } : {}), ...planned(t, zone), priority: t.priority, opened: t.createdAt.toISOString().slice(0, 10) })),
     };
   },
 });

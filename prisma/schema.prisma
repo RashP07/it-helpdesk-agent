@@ -53,6 +53,7 @@ model Organization {
   emails         Email[]
   jobs           Job[]
   reminders      Reminder[]
+  holidays       Holiday[]
 }
 
 /// Choices about the company itself, made after it was created. One row per company, made when first needed.
@@ -66,15 +67,39 @@ model CompanySetup {
   skipped          String       @default("")
   // Decides when a day starts and ends for start dates, last days and reminders, e.g. "Asia/Kolkata".
   timeZone         String       @default("UTC")
+  // When IT works: days as a comma list (0 = Sunday), and minutes after midnight. See src/lib/work-time.ts.
+  workDays         String       @default("1,2,3,4,5")
+  workFrom         Int          @default(540)
+  workUntil        Int          @default(1020)
+  // Time limits for tickets, in working hours. Empty = no limit.
+  hoursUrgent      Int?         @default(4)
+  hoursHigh        Int?         @default(8)
+  hoursMedium      Int?         @default(24)
+  hoursLow         Int?         @default(40)
+  // Urgent tickets count nights, weekends and holidays too.
+  urgentAllHours   Boolean      @default(false)
   backupApprover   Employee?    @relation(fields: [orgId, backupApproverId], references: [orgId, id], onDelete: Restrict)
+}
+
+/// Days nobody works. They don't count towards a ticket's time limit or a request's waiting days.
+model Holiday {
+  orgId String       @default("")
+  org   Organization @relation(fields: [orgId], references: [id])
+  id    String       @id @default(cuid())
+  day   DateTime
+  name  String
+
+  @@unique([orgId, day])
 }
 
 /// Where people work. Employee.location holds the id. Each company sets its own on the Settings page.
 model Office {
-  orgId String       @default("")
-  org   Organization @relation(fields: [orgId], references: [id])
-  id    String // slug, e.g. "LONDON"
-  name  String
+  orgId    String       @default("")
+  org      Organization @relation(fields: [orgId], references: [id])
+  id       String // slug, e.g. "LONDON"
+  name     String
+  // Decides when a first day begins and a last day is over for the people here. Empty = the company's.
+  timeZone String?
 
   @@id([orgId, id])
   @@unique([orgId, name])
@@ -351,6 +376,15 @@ model Ticket {
   // Set on "install this app" tickets: which app, and the approval it came from (none for automatic access).
   installAppId String?
   approvalId   String?
+  // The time limit (src/lib/ticket-clock.ts). The clock starts when IT gets the ticket, and stops while it's on hold.
+  clockFrom    DateTime?
+  pausedAt     DateTime? // on hold since
+  pauseNote    String? // why; the requester sees it
+  pausedMins   Int          @default(0) // earlier holds together, in working minutes
+  pausedAll    Int          @default(0) // the same holds, in all minutes
+  neededBy     DateTime? // a day it has to be ready by, such as a new joiner's first day; used instead of the limit
+  dueAt        DateTime?
+  warnAt       DateTime?
   installApp   App?         @relation(fields: [orgId, installAppId], references: [orgId, id], onDelete: Restrict)
   approval     Approval?    @relation(fields: [orgId, approvalId], references: [orgId, id], onDelete: Restrict)
   requester    Employee     @relation("TicketRequester", fields: [orgId, requesterId], references: [orgId, id])
@@ -362,6 +396,7 @@ model Ticket {
   @@index([orgId, requesterId, status])
   @@index([orgId, status])
   @@index([orgId, approverId, status])
+  @@index([orgId, status, dueAt])
 }
 
 // ---------------------------------------------------------------- Audit
@@ -534,7 +569,7 @@ model Email {
   org        Organization @relation(fields: [orgId], references: [id])
   id         String       @id @default(cuid())
   employeeId String // sent to the address on their record at that moment
-  kind       String // INVITE | INVITE_REMINDER | WAITING_REQUESTS | LAST_DAY
+  kind       String // INVITE | INVITE_REMINDER | WAITING_REQUESTS | LAST_DAY | TICKET_TIMES
   subject    String
   body       String // plain text; {{link}} stands for the invite link
   // WAITING | SENDING | SENT | TEST (development: kept here, not sent) | FAILED | DROPPED (no longer needed)

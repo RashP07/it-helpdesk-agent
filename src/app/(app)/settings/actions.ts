@@ -35,6 +35,15 @@ export const saveApp = async (input: z.infer<typeof App>) => run(App, input, set
 export const removeApp = async (input: string) => run(id, input, settings.removeApp);
 export const setBackupApprover = async (input: string | null) => run(id.nullable(), input, settings.setBackupApprover);
 export const setTimeZone = async (input: string) => run(z.string().min(1).max(60), input, settings.setTimeZone);
+const zone = z.string().min(1).max(60);
+const day = z.iso.date("Choose a date.");
+const time = z.string().max(5);
+const hours = z.number().nullable();
+export const setOfficeTimeZone = async (officeId: string, timeZone: string | null) => run(z.object({ officeId: id, timeZone: zone.nullable() }), { officeId, timeZone }, settings.setOfficeTimeZone);
+export const setWorkHours = async (input: { days: number[]; from: string; until: string }) => run(z.object({ days: z.array(z.number()).max(7), from: time, until: time }), input, settings.setWorkHours);
+export const addHoliday = async (input: { name: string; from: string; until?: string }) => run(z.object({ name: z.string().max(60), from: day, until: day.optional() }), input, settings.addHoliday);
+export const removeHoliday = async (input: string) => run(id, input, settings.removeHoliday);
+export const setLimits = async (input: settings.LimitsInput) => run(z.object({ urgent: hours, high: hours, medium: hours, low: hours, allHours: z.boolean() }), input, settings.setLimits);
 export const removeHrKey = async () => run(z.null(), null, settings.removeHrKey);
 export async function makeHrKey(): Promise<Result & { key?: string }> {
   const user = await getCurrentUser();

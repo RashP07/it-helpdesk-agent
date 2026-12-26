@@ -18,7 +18,7 @@ import { z } from "zod";
 import { companyForHrKey, withinMinuteLimit } from "@/lib/auth/hr-key";
 import { dbFor, isUniqueClash, type OrgDb } from "@/lib/db";
 import { ROLES } from "@/lib/domain";
-import { isoDay, readDay, todayFor } from "@/lib/days";
+import { isoDay, readDay, todayAt } from "@/lib/days";
 import { applyJoin, applyLastDay, applyLeave, applyMove, hrSync, planJoin, planLastDay, planLeave, planMove, type JoinInput } from "@/lib/jml";
 
 const MAX_BODY = 50_000;
@@ -135,7 +135,8 @@ async function handle(db: OrgDb, org: { id: string; name: string }, ev: Ev): Pro
   const employeeId = await idOf(ev.email);
   if (!employeeId) return notFound(ev.email);
 
-  if (ev.event === "employee.left" && ev.lastDay && readDay(ev.lastDay)! >= (await todayFor(db))) {
+  const here = ev.event === "employee.left" && ev.lastDay ? await db.employee.findUniqueOrThrow({ where: { id: employeeId }, select: { location: true } }) : null;
+  if (ev.event === "employee.left" && ev.lastDay && here && readDay(ev.lastDay)! >= (await todayAt(db, here.location))) {
     const input = { employeeId, endsOn: ev.lastDay };
     return ev.dryRun ? preview(await planLastDay(db, hr, input)) : result(await applyLastDay(hr, input));
   }

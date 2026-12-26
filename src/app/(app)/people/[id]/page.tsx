@@ -5,7 +5,7 @@ import { Badge, Callout, Card, KeyValue, KeyValueItem } from "@/components";
 import { dbFor, type OrgDb } from "@/lib/db";
 import { requirePage } from "@/lib/auth/current-user";
 import { isoDay, waitingFor, withStandIn } from "@/lib/cover";
-import { sayDay } from "@/lib/days";
+import { sayDay, todayFor } from "@/lib/days";
 import type { Role } from "@/lib/domain";
 import { APPROVER_ROLES } from "@/lib/permissions";
 import { Loading, NoAccess, PageShell } from "../../page-shell";
@@ -61,7 +61,7 @@ async function PersonContent({ params }: Props) {
   const apps = p.active ? await db.app.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true, risk: true } }) : [];
   const has = new Set(p.grants.map((g) => g.appId));
   // Someone's place while they're away: only for people who decide requests.
-  const cover = p.standIn && p.standInFrom && p.standInUntil && isoDay(p.standInUntil) >= isoDay(new Date()) ? { name: p.standIn.name, from: isoDay(p.standInFrom), until: isoDay(p.standInUntil) } : null;
+  const cover = p.standIn && p.standInFrom && p.standInUntil && p.standInUntil >= (await todayFor(db)) ? { name: p.standIn.name, from: isoDay(p.standInFrom), until: isoDay(p.standInUntil) } : null;
 
   return (
     <PageShell title={p.name}>

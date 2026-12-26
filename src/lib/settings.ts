@@ -3,17 +3,20 @@
 
 import type { CurrentUser } from "@/lib/auth/load-user";
 import { change as recorded, refuse, type Result } from "@/lib/change";
-import type { OrgTx } from "@/lib/db";
+import type { OrgTx, Prisma } from "@/lib/db";
 import { hashHrKey, newHrKey } from "@/lib/auth/hr-key";
 import type { Risk, Role } from "@/lib/domain";
-import { isTimeZone } from "@/lib/days";
+import { addDays, DAY_MS, isTimeZone, readDay, sayDay, todayFor } from "@/lib/days";
 import { HERE_OR_COMING } from "@/lib/jml";
 import { APPROVER_ROLES } from "@/lib/permissions";
+import { label } from "@/lib/text";
+import { resetClocks } from "@/lib/ticket-clock";
+import { readTime } from "@/lib/work-time";
 
 export type { Result };
 
 const change = (actor: CurrentUser, action: string, input: object, run: (tx: OrgTx) => Promise<string>) =>
-  recorded(actor, action, input, { notAllowed: actor.orgAdmin ? null : "Only company admins can change these settings." }, run);
+  recorded(actor, action, input, { notAllowed: actor.orgAdmin ? null : "Only company admins can change these settings.", timeoutMs: 60_000 }, run);
 
 /** "New Delhi" → "NEW_DELHI". Names without Latin letters get a random id. */
 export async function newId(name: string, sep: "_" | "-", taken: (id: string) => Promise<unknown>) {
@@ -125,16 +128,87 @@ export const setBackupApprover = (actor: CurrentUser, employeeId: string | null)
   });
 
 /** The company's one setup row, made the first time something is saved in it. */
-export async function saveSetup(tx: OrgTx, data: { backupApproverId?: string | null; skipped?: string; timeZone?: string }) {
+export async function saveSetup(tx: OrgTx, data: Partial<Omit<Prisma.CompanySetupUncheckedCreateInput, "orgId" | "id">>) {
   if (!(await tx.companySetup.updateMany({ data })).count) await tx.companySetup.create({ data });
 }
 
-/** Decides when a day starts and ends: for first days, last days and reminders. */
+/** Decides when a day starts and ends, and when IT works. */
 export const setTimeZone = (actor: CurrentUser, timeZone: string) =>
   change(actor, "settings_time_zone", { timeZone }, async (tx) => {
     if (!isTimeZone(timeZone)) refuse("Choose a time zone from the list.");
     await saveSetup(tx, { timeZone });
-    return `The company's time zone is now ${timeZone}.`;
+    return `The company's time zone is now ${timeZone}.${await moved(tx)}`;
+  });
+
+/** For an office somewhere else. Null = the same as the company. */
+export const setOfficeTimeZone = (actor: CurrentUser, input: { officeId: string; timeZone: string | null }) =>
+  change(actor, "settings_office_time_zone", input, async (tx) => {
+    if (input.timeZone && !isTimeZone(input.timeZone)) refuse("Choose a time zone from the list.");
+    const office = await tx.office.findFirst({ where: { id: input.officeId } });
+    if (!office) return refuse("That office doesn't exist any more.");
+    await tx.office.updateMany({ where: { id: office.id }, data: { timeZone: input.timeZone } });
+    return input.timeZone ? `${office.name} is now on ${input.timeZone} time.` : `${office.name} now uses the company's time zone.`;
+  });
+
+// ---------------------------------------------------------------- Working hours, holidays and time limits
+
+/** Works out the open tickets again, and says so if any of them got another time. */
+async function moved(tx: OrgTx) {
+  const n = await resetClocks(tx);
+  return n ? ` ${n} open ${n === 1 ? "ticket has" : "tickets have"} a new due time.` : "";
+}
+
+/** `from` and `until` like "09:00". Until "00:00" means midnight at the end of the day. */
+export const setWorkHours = (actor: CurrentUser, input: { days: number[]; from: string; until: string }) =>
+  change(actor, "settings_work_hours", input, async (tx) => {
+    const days = [...new Set(input.days)].filter((d) => Number.isInteger(d) && d >= 0 && d <= 6).sort();
+    const [from, end] = [readTime(input.from), readTime(input.until)];
+    if (!days.length) refuse("Choose at least one working day.");
+    if (from === null || end === null) return refuse("Enter when the working day starts and ends.");
+    const until = end || 1440;
+    if (until - from < 60) refuse("The working day has to end at least an hour after it starts.");
+    await saveSetup(tx, { workDays: days.join(","), workFrom: from, workUntil: until });
+    return `Working hours are now ${input.from} to ${input.until}, ${days.length} ${days.length === 1 ? "day" : "days"} a week.${await moved(tx)}`;
+  });
+
+const MAX_CLOSED = 31; // days in one go
+
+/** One day off, or several in a row. */
+export const addHoliday = (actor: CurrentUser, input: { name: string; from: string; until?: string }) =>
+  change(actor, "settings_holiday_add", input, async (tx) => {
+    const name = label(input.name, 60);
+    const [from, until] = [readDay(input.from), readDay(input.until || input.from)];
+    if (name.length < 2) refuse("Enter the holiday's name.");
+    if (!from || !until) return refuse("Choose a real date.");
+    if (until < from) refuse("The last day can't be before the first day.");
+    const count = Math.round((+until - +from) / DAY_MS) + 1;
+    if (count > MAX_CLOSED) refuse(`Add at most ${MAX_CLOSED} days at once.`);
+    const today = await todayFor(tx);
+    if (from < addDays(today, -366) || until > addDays(today, 3 * 366)) refuse("Choose a date within the next three years.");
+    const days = Array.from({ length: count }, (_, i) => addDays(from, i));
+    const known = new Set((await tx.holiday.findMany({ where: { day: { gte: from, lte: until } } })).map((h) => +h.day));
+    const fresh = days.filter((d) => !known.has(+d));
+    if (!fresh.length) refuse(count === 1 ? "That day is already a holiday." : "Those days are already holidays.");
+    await tx.holiday.createMany({ data: fresh.map((day) => ({ day, name })) });
+    return `Added ${name}, ${fresh.length === 1 ? sayDay(fresh[0]) : `${fresh.length} days`}.${await moved(tx)}`;
+  });
+
+export const removeHoliday = (actor: CurrentUser, id: string) =>
+  change(actor, "settings_holiday_remove", { id }, async (tx) => {
+    const h = await tx.holiday.findUnique({ where: { id } });
+    if (!h) return refuse("That holiday is already gone.");
+    await tx.holiday.delete({ where: { id } });
+    return `Removed ${h.name}, ${sayDay(h.day)}.${await moved(tx)}`;
+  });
+
+export type LimitsInput = { urgent: number | null; high: number | null; medium: number | null; low: number | null; allHours: boolean };
+/** Hours for each priority. Null = no limit. */
+export const setLimits = (actor: CurrentUser, input: LimitsInput) =>
+  change(actor, "settings_time_limits", input, async (tx) => {
+    const bad = [input.urgent, input.high, input.medium, input.low].some((h) => h !== null && (!Number.isInteger(h) || h < 1 || h > 1000));
+    if (bad) refuse("Enter whole hours, from 1 to 1000. Leave it empty for no limit.");
+    await saveSetup(tx, { hoursUrgent: input.urgent, hoursHigh: input.high, hoursMedium: input.medium, hoursLow: input.low, urgentAllHours: input.allHours });
+    return `Saved the time limits.${await moved(tx)}`;
   });
 
 // ---------------------------------------------------------------- The HR system's key

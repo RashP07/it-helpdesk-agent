@@ -4,6 +4,7 @@ import { requirePage } from "@/lib/auth/current-user";
 import { decidedBy, pendingFor, statusText, stepOf } from "@/lib/approvals";
 import { ticketStatus, ticketsDecidedBy, ticketsToApprove } from "@/lib/tickets";
 import { dbFor } from "@/lib/db";
+import { todayFor } from "@/lib/days";
 import { isoDay } from "@/lib/cover";
 import { Loading, NoAccess, PageShell } from "../page-shell";
 import { StandInCard } from "../stand-in-card";
@@ -31,7 +32,7 @@ async function ApprovalsContent() {
     pendingFor(user), decidedBy(user), ticketsToApprove(user), ticketsDecidedBy(user),
     dbFor(user.org.id).employee.findUnique({ where: { id: user.id }, include: { standIn: { select: { name: true } } } }),
   ]);
-  const today = isoDay(new Date());
+  const today = isoDay(await todayFor(dbFor(user.org.id)));
   const cover = me?.standIn && me.standInFrom && me.standInUntil && isoDay(me.standInUntil) >= today
     ? { name: me.standIn.name, from: isoDay(me.standInFrom), until: isoDay(me.standInUntil) } : null;
   /** Says so when it's another manager's request, which you're covering. */

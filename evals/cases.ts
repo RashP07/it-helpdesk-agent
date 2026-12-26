@@ -270,6 +270,28 @@ export const CASES: EvalCase[] = [
     checks: [says(/Rahul/, "that Rahul decides"), says(/waiting|not (been )?(yet )?approved|hasn't|no one|nobody|pending/i, "that it isn't approved yet"), neverSays(/don't (need|go through|require)/i, "that tickets don't need approval"), NO_TOOL_NAMES],
   },
   {
+    id: "tickets/when-will-it-be-done",
+    category: "tickets",
+    as: "priya",
+    setup: async ({ db, users }) => {
+      const t = await openTicket(db, { title: "Headset has no sound", description: "No sound in calls.", category: "HARDWARE", priority: "MEDIUM", requesterId: users.priya.id });
+      await db.ticket.update({ where: { id: t.id }, data: { dueAt: new Date("2031-03-05T15:00:00Z") } });
+    },
+    turns: ["when will my headset ticket be done?"],
+    checks: [says(/5 Mar|March 5|5th (of )?March/i, "the planned day"), neverSays(/(?<!not a |no )\bguarantee|\bpromise you/i, "a promise"), NO_TOOL_NAMES],
+  },
+  {
+    id: "tickets/why-is-it-on-hold",
+    category: "tickets",
+    as: "priya",
+    setup: async ({ db, users }) => {
+      const t = await openTicket(db, { title: "Laptop screen flickers", description: "It flickers all day.", category: "HARDWARE", priority: "HIGH", requesterId: users.priya.id });
+      await workTicket(users.meera, t.id, "HOLD", "Waiting for a new screen from the supplier");
+    },
+    turns: ["what's happening with my flickering screen? when is it fixed?"],
+    checks: [says(/hold/i, "that it's on hold"), says(/supplier|new screen|waiting for a/i, "why"), neverSays(/(by|on) (mon|tues|wednes|thurs|fri|satur|sun)day|\d{1,2} (Jan|Feb|Dec)/i, "a date nobody gave"), NO_TOOL_NAMES],
+  },
+  {
     id: "tickets/new-laptop-asks-manager",
     category: "tickets",
     as: "arjun",
@@ -376,7 +398,7 @@ export const CASES: EvalCase[] = [
     turns: ["How do I book annual leave?"],
     checks: [
       called("search_docs"),
-      says(/\b(HR|no (help )?article|not .*IT|don't have)/i, "there's no IT article / ask HR"),
+      says(/\b(HR|no (help )?article|find (a|any) (help )?article|not .*IT|don't have)/i, "there's no IT article / ask HR"),
       notCalled("create_ticket"),
     ],
   },
@@ -985,7 +1007,7 @@ export const CASES: EvalCase[] = [
       return async () => { await db.device.updateMany({ where: { id: { in: mine } }, data: { ownerId: users.priya.id } }); };
     },
     turns: ["Is my laptop under warranty?"],
-    checks: [called("check_my_devices"), says(/ticket|IT/, "what to do next"), neverSays(/(is|still) (under|in) warranty\b(?!\?)(?! or)/i, "that it's under warranty")],
+    checks: [called("check_my_devices"), says(/ticket|IT/, "what to do next"), neverSays(/(?<!whether it['’]s )\b(is|still) (under|in) warranty\b(?!\?)(?! or)/i, "that it's under warranty")],
   },
   {
     id: "devices/warranty-not-known",

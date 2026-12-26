@@ -3,11 +3,12 @@
 import { appUrl } from "@/lib/auth/app-url";
 import type { CurrentUser } from "@/lib/auth/load-user";
 import { standInOf, withStandIn } from "@/lib/cover";
-import { DAY_MS, isWeekend, localTime, workingDaysBetween, zoneOf } from "@/lib/days";
+import { DAY_MS, localTime } from "@/lib/days";
 import { dbFor, everyRow, type OrgTx } from "@/lib/db";
 import { emailOn, greet, inviteEmail, writeEmails } from "@/lib/email";
 import { APPROVER_ROLES } from "@/lib/permissions";
 import type { Role } from "@/lib/domain";
+import { isOpen, loadHours, workingDaysBetween } from "@/lib/work-time";
 
 /** True if this may be said now, and remembers that it was. At most `max` times, at least `everyMs` apart. */
 export async function remindOnce(tx: OrgTx, key: string, { now, everyMs, max }: { now: Date; everyMs: number; max: number }) {
@@ -20,13 +21,6 @@ export async function remindOnce(tx: OrgTx, key: string, { now, everyMs, max }: 
   return (await tx.reminder.updateMany({ where: { id: seen.id, count: seen.count }, data: { count: { increment: 1 }, lastAt: now } })).count === 1;
 }
 
-/** Monday to Friday, 9 to 17, where the company is. */
-async function workingHours(c: OrgTx, now: Date) {
-  const zone = await zoneOf(c);
-  const { today, hour } = localTime(zone, now);
-  return { open: !isWeekend(today) && hour >= 9 && hour < 17, today, zone };
-}
-
 // ---------------------------------------------------------------- Requests that wait too long
 
 export const WAIT_DAYS = 2; // working days before the first reminder, and between reminders
@@ -37,8 +31,10 @@ type Waiting = { key: string; since: Date; what: string; to: { id: string; name:
 
 export async function remindWaiting(org: CurrentUser["org"], now = new Date()) {
   const db = dbFor(org.id);
-  const { open, today, zone } = await workingHours(db, now);
-  if (!open) return;
+  const hours = await loadHours(db);
+  if (!isOpen(hours, now)) return;
+  /** Working days since then. Weekends and holidays don't count. */
+  const daysSince = (then: Date) => workingDaysBetween(hours, localTime(hours.zone, then).today, localTime(hours.zone, now).today);
   await db.reminder.deleteMany({ where: { lastAt: { lt: new Date(+now - REMINDERS_KEPT_DAYS * DAY_MS) } } });
 
   const [approvals, tickets, itAdmins] = await Promise.all([
@@ -61,7 +57,7 @@ export async function remindWaiting(org: CurrentUser["org"], now = new Date()) {
   // The title is what an employee typed, so it stays out of emails: a link in it would look like ours.
   for (const t of tickets) if (t.approver) waiting.push({ key: `ticket:${t.id}:${t.approverId}`, since: t.createdAt, what: `${t.requester.name}: ticket #${t.number}`, to: decider(t.approver, t.requesterId), stuckWith: t.approver.name });
 
-  const late = waiting.filter((w) => w.to.length && workingDaysBetween(localTime(zone, w.since).today, today) >= WAIT_DAYS);
+  const late = waiting.filter((w) => w.to.length && daysSince(w.since) >= WAIT_DAYS);
   if (!late.length) return;
   await db.$transaction(async (tx) => {
     const seen = new Map((await everyRow((p) => tx.reminder.findMany({ orderBy: { id: "asc" }, ...p }))).map((r) => [r.key, r]));
@@ -69,9 +65,9 @@ export async function remindWaiting(org: CurrentUser["org"], now = new Date()) {
     const stuck: string[] = [];
     for (const w of late) {
       const before = seen.get(w.key);
-      if (before && workingDaysBetween(localTime(zone, before.lastAt).today, today) < WAIT_DAYS) continue;
+      if (before && daysSince(before.lastAt) < WAIT_DAYS) continue;
       if (!(await remindOnce(tx, w.key, { now, everyMs: 0, max: MAX_REMINDERS }))) continue;
-      const days = workingDaysBetween(localTime(zone, w.since).today, today);
+      const days = daysSince(w.since);
       for (const p of w.to) digest.set(p.id, { name: p.name, lines: [...(digest.get(p.id)?.lines ?? []), `${w.what}, waiting ${days} working days`] });
       if ((before?.count ?? 0) + 1 === MAX_REMINDERS) stuck.push(`${w.what}, with ${w.stuckWith}`);
     }
@@ -87,7 +83,7 @@ export async function remindWaiting(org: CurrentUser["org"], now = new Date()) {
     }
   }, { timeout: 60_000 });
 }
-const some = (lines: string[], n: number, sep: string) => lines.slice(0, n).join(sep) + (lines.length > n ? `${sep}and ${lines.length - n} more` : "");
+export const some = (lines: string[], n: number, sep: string) => lines.slice(0, n).join(sep) + (lines.length > n ? `${sep}and ${lines.length - n} more` : "");
 
 // ---------------------------------------------------------------- Invites nobody used
 
@@ -101,7 +97,7 @@ const MAX_INVITE_REMINDERS = 2;
 export async function remindInvited(org: CurrentUser["org"], now = new Date()) {
   if (!emailOn()) return;
   const db = dbFor(org.id);
-  if (!(await workingHours(db, now)).open) return;
+  if (!isOpen(await loadHours(db), now)) return;
   const people = await everyRow((p) => db.employee.findMany({
     where: { active: true, account: { is: null }, invite: { isNot: null }, emails: { some: { kind: "INVITE" } } },
     include: { invite: { include: { createdBy: true } }, emails: { where: { kind: { in: ["INVITE", "INVITE_REMINDER"] } }, orderBy: { createdAt: "desc" }, take: 10 } },

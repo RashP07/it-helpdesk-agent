@@ -303,7 +303,7 @@ describe("signing in, HR events and limits", () => {
     expect(isDemoUser({ orgId: "acme", email: "meera.iyer@acme.test" })).toBe(true);
     expect(isDemoUser({ orgId: "globex", email: "meera.iyer@acme.test" })).toBe(false);
     expect(await loadUser({ orgId: "acme", email: globexPriya.email })).toBeNull();
-    expect((await loadUser({ id: globexPriya.id }))!.org).toEqual({ id: "globex", name: "Globex Ltd" });
+    expect((await loadUser({ id: globexPriya.id }))!.org).toMatchObject({ id: "globex", name: "Globex Ltd" });
   });
 
   it("an HR event for Acme can't touch Globex's people", async () => {

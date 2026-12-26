@@ -7,6 +7,7 @@
 import "dotenv/config"; // first: the database client reads DATABASE_URL as soon as it loads
 import { fakerEN_GB, fakerEN_IN, fakerEN_US, type Faker } from "@faker-js/faker";
 import { allCompaniesDb, dbFor } from "../src/lib/db";
+import { loadRules, timesFor } from "../src/lib/ticket-clock";
 import { seedGlobex, wipe } from "./seed-globex";
 
 const db = dbFor("acme");
@@ -227,6 +228,7 @@ async function seedAcme() {
     { title: "Outlook not syncing", category: "SOFTWARE" },
     { title: "Locked out after password change", category: "ACCOUNT" },
   ] as const;
+  const rules = await loadRules(db);
   const tickets = [];
   for (let i = 0; i < 20; i++) {
     const isPriya = i === 0;
@@ -236,17 +238,21 @@ async function seedAcme() {
     const status = isPriya ? "OPEN" : f.helpers.weightedArrayElement([
       { weight: 6, value: "CLOSED" }, { weight: 2, value: "RESOLVED" }, { weight: 1, value: "IN_PROGRESS" }, { weight: 1, value: "OPEN" },
     ]);
+    const priority = f.helpers.arrayElement(["LOW", "MEDIUM", "MEDIUM", "HIGH"]);
+    const done = status === "RESOLVED" || status === "CLOSED";
     tickets.push({
+      // Finished ones had a time limit, so the late report has something to show. The app starts the clock of the open ones.
+      ...(done ? { clockFrom: createdAt, ...timesFor(rules, { priority, clockFrom: createdAt }) } : {}),
       number: 1001 + i,
       title: s.title,
       description: isPriya ? "VPN disconnects every 10–15 minutes when working from home." : `${s.title}. Reported by the employee.`,
       category: s.category,
-      priority: f.helpers.arrayElement(["LOW", "MEDIUM", "MEDIUM", "HIGH"]),
+      priority,
       status,
       requesterId: requester.id,
       assigneeId: f.helpers.arrayElement(itStaff).id,
       createdAt,
-      resolvedAt: status === "RESOLVED" || status === "CLOSED" ? new Date(createdAt.getTime() + 2 * 864e5) : null,
+      resolvedAt: done ? new Date(createdAt.getTime() + 2 * 864e5) : null,
     });
   }
   await db.ticket.createMany({ data: tickets });

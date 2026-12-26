@@ -2,6 +2,7 @@
 //
 //   DATES      first days and last days: gives and removes access
 //   REMINDERS  reminds whoever has kept a request waiting
+//   TICKET_TIMES  warns IT before a ticket's time limit, and says when it has passed
 //   INVITES    reminds people who haven't used their invite
 //   EMAIL      sends the emails that are waiting
 //
@@ -16,11 +17,12 @@ import { allCompaniesDb, dbFor, isUniqueClash } from "@/lib/db";
 import { deliverEmails } from "@/lib/email";
 import { runDates } from "./dates";
 import { JOBS, type JobName } from "./names";
+import { warnTickets } from "./ticket-times";
 import { remindInvited, remindWaiting } from "./reminders";
 
 type Org = CurrentUser["org"];
 type Work = (org: Org, now: Date) => Promise<void>;
-const WORK: Record<JobName, Work> = { DATES: runDates, REMINDERS: remindWaiting, INVITES: remindInvited, EMAIL: deliverEmails };
+const WORK: Record<JobName, Work> = { DATES: runDates, REMINDERS: remindWaiting, TICKET_TIMES: warnTickets, INVITES: remindInvited, EMAIL: deliverEmails };
 
 /** How long one run may take before another server may assume this one stopped. */
 const LOCK_MS = 15 * 60_000;

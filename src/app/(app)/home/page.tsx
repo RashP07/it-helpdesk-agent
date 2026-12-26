@@ -26,7 +26,7 @@ async function Content() {
   const tiles: { label: string; n: number; note?: string; href?: string }[] = [
     { label: "People", n: counts.people, note: `${say(counts.connected)} can sign in`, href: "/people" },
     { label: "Devices", n: counts.devices, note: counts.free ? `${say(counts.free)} with nobody` : undefined, href: "/devices" },
-    { label: "Open tickets", n: counts.tickets, note: "For the IT team", href: it ? "/tickets" : undefined },
+    { label: "Open tickets", n: counts.tickets, note: counts.late ? `${say(counts.late)} late` : "None late", href: it ? "/tickets" : undefined },
     { label: "Waiting for approval", n: counts.waiting, note: "In the whole company" },
     { label: "Help articles", n: counts.articles, href: "/articles" },
   ];

@@ -5,7 +5,7 @@ import type { Role } from "@/lib/domain";
 export type CurrentUser = {
   id: string;
   /** Their company. Every database call for this person goes through dbFor(org.id). */
-  org: { id: string; name: string };
+  org: { id: string; name: string; /** Decides which day it is. */ timeZone?: string };
   name: string;
   email: string;
   title: string;
@@ -24,12 +24,12 @@ export type CurrentUser = {
 export async function loadUser(where: { id: string } | { orgId: string; email: string }): Promise<CurrentUser | null> {
   const e = await allCompaniesDb.employee.findUnique({
     where: "id" in where ? { id: where.id } : { orgId_email: { orgId: where.orgId, email: where.email } },
-    include: { org: { select: { id: true, name: true } }, department: true, manager: { select: { id: true, name: true } } },
+    include: { org: { select: { id: true, name: true, setup: { select: { timeZone: true } } } }, department: true, manager: { select: { id: true, name: true } } },
   });
   if (!e || !e.active) return null;
   return {
     id: e.id,
-    org: e.org,
+    org: { id: e.org.id, name: e.org.name, timeZone: e.org.setup?.timeZone },
     name: e.name,
     email: e.email,
     title: e.title,

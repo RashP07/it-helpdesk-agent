@@ -10,24 +10,23 @@
 import type { CurrentUser } from "@/lib/auth/load-user";
 import { change, refuse, type Result } from "@/lib/change";
 import { dbFor, type OrgTx } from "@/lib/db";
-import { isoDay } from "@/lib/days";
+import { isoDay, localTime, todayFor } from "@/lib/days";
 import type { Role } from "@/lib/domain";
 import { APPROVER_ROLES, canOpenPage } from "@/lib/permissions";
 
-/** A calendar day, as midnight UTC. */
-export const dayOf = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
 export { isoDay };
 
 type StandIn = { id: string; name: string; active: boolean; role: string };
-type Away = { name: string; standIn: StandIn | null; standInFrom: Date | null; standInUntil: Date | null };
+/** Their company's time zone comes along: it decides which day it is. */
+type Away = { name: string; org: { setup: { timeZone: string } | null }; standIn: StandIn | null; standInFrom: Date | null; standInUntil: Date | null };
 /** Add to a query so standInOf() and waitingFor() can be used on the result. */
-export const withStandIn = { include: { standIn: true } } as const;
+export const withStandIn = { include: { standIn: true, org: { select: { setup: { select: { timeZone: true } } } } } } as const;
 
 const canDecide = (p: { active: boolean; role: string }) => p.active && APPROVER_ROLES.includes(p.role as Role);
 
 /** Who is standing in for this person today, or null. */
 export function standInOf(p: Away, now = new Date()): StandIn | null {
-  const today = dayOf(now);
+  const { today } = localTime(p.org.setup?.timeZone ?? "UTC", now);
   if (!p.standIn || !p.standInFrom || !p.standInUntil || p.standInFrom > today || p.standInUntil < today) return null;
   return canDecide(p.standIn) ? p.standIn : null;
 }
@@ -39,8 +38,8 @@ export function waitingFor(p: { name: string } & Partial<Away>, now = new Date()
 }
 
 /** Matches requests this person may decide: their own to decide, and those of people they stand in for today. */
-export function decidesFor(user: Pick<CurrentUser, "id" | "role">, now = new Date()) {
-  const today = dayOf(now);
+export function decidesFor(user: Pick<CurrentUser, "id" | "role" | "org">, now = new Date()) {
+  const { today } = localTime(user.org.timeZone ?? "UTC", now);
   const own = { approverId: user.id };
   if (!APPROVER_ROLES.includes(user.role)) return own;
   return { OR: [own, { approver: { standInId: user.id, standInFrom: { lte: today }, standInUntil: { gte: today } } }] };
@@ -95,7 +94,7 @@ export const setStandIn = (actor: CurrentUser, input: { employeeId: string; stan
     const [from, until] = [new Date(`${input.from}T00:00:00Z`), new Date(`${input.until}T00:00:00Z`)];
     if (Number.isNaN(+from) || Number.isNaN(+until)) return refuse("Choose the first and the last day.");
     if (until < from) refuse("The last day can't be before the first day.");
-    if (until < dayOf(new Date())) refuse("The last day is in the past.");
+    if (until < (await todayFor(tx))) refuse("The last day is in the past.");
     if ((+until - +from) / 864e5 > MAX_DAYS) refuse("Choose at most a year. For longer, change who the team reports to.");
     const [who, standIn] = await Promise.all([
       tx.employee.findUnique({ where: { id: input.employeeId } }),

@@ -129,7 +129,7 @@ Events: `employee.joined`, `employee.role_changed` / `employee.moved` (send only
 
 A new joiner can have a **first day** in the future. Until then they can't sign in, have no apps and can't be chosen as a manager; IT already gets the laptop ticket. On the day they get their starter apps by themselves, and the admins hear that they can be invited now. A **last day** works the same way: the person works through that day and is offboarded after it. The admins get a week's notice. The person isn't told by the app.
 
-In the database, someone who hasn't started has `active = false` and a `startsOn`. Someone who left has no `startsOn`. Which day it is depends on the company's time zone (**Settings > Time zone**, UTC until it's set).
+In the database, someone who hasn't started has `active = false` and a `startsOn`. Someone who left has no `startsOn`. Which day it is depends on the time zone of the person's office, or the company's if the office has none (**Settings > Offices** and **Time zone**, UTC until it's set).
 
 ## Work the app does by itself
 
@@ -139,18 +139,32 @@ In the database, someone who hasn't started has `active = false` and a `startsOn
 |---|---|---|
 | `DATES` | 5 minutes | First and last days, and the week's notice |
 | `REMINDERS` | 30 minutes | Requests undecided for 2 working days: one message per approver (or their stand-in), at most 3 times, then the IT admins hear about it |
+| `TICKET_TIMES` | 5 minutes | Warns IT before a ticket's time limit, and says once when it has passed |
 | `INVITES` | 1 hour | Reminds people who haven't used an emailed invite, twice, 3 days apart |
 | `EMAIL` | 1 minute | Sends the emails that are waiting |
 
 - Each company has its own row per job in the `Job` table. That row is also the lock, so two servers never do the same job twice, and one company's problem doesn't stop another's.
 - A job asks "what should be true by now?", so whatever was missed while the server was off is caught up.
-- Reminders go out Monday to Friday, 9 to 17, in the company's time zone. Public holidays and other weekends aren't known yet.
+- Reminders only go out in the company's working hours, and waiting days don't count weekends or holidays.
 - The jobs need a server that keeps running. On a host that sleeps between visits, something has to wake it up.
 - `JOBS=off` stops them on one server.
 
 **Emails.** There's no mail service yet. In development, emails are written and kept under **Settings > Emails**, marked "Test, not sent". A live app writes none until a service is connected: `mailSender()` in `src/lib/email.ts` is the one place to add it. An email that fails is tried 6 times over about an hour. One cut off in the middle is marked failed instead of being sent twice. Emails are deleted after 90 days. An invite's link is made at the moment of sending and never stored.
 
 **Inviting many people** is under **People > Invite people**: everyone, or one department. A company can invite 1,000 people a day (`INVITES_PER_DAY`).
+
+## Time limits on tickets
+
+Set by a company admin under **Settings**: working days and hours, holidays, and the hours IT has for each priority (4, 8, 24 and 40 to start with; empty means no limit). Urgent tickets can count nights and weekends too, for a team that's on call.
+
+- The clock starts when IT gets the ticket. Waiting for a manager doesn't count, and neither does time **on hold**, which needs a reason the requester can read.
+- A warning goes out when three quarters of the time is gone: to whoever works on it, or to all IT admins if nobody does. When it's late, all IT admins hear it once. After a week on hold, the app asks once whether it still has to wait.
+- IT can change the priority, because the agent only guesses it. A raised priority starts its shorter limit at that moment, unless the ticket was late already.
+- A new joiner's laptop is due on their first day instead.
+- Changing the hours, holidays or limits works out the open tickets again. Finished tickets keep the time they were promised.
+- **Tickets > See what was late** counts what IT finished. Cancelled tickets and ones a manager denied are left out.
+
+The sums are in `src/lib/work-time.ts`, the rules in `src/lib/ticket-clock.ts`. Not possible yet: different hours on different days, lunch breaks, night shifts past midnight, and holidays for one office only.
 
 ## Demo video and screenshots
 
@@ -176,7 +190,9 @@ src/
     ├── approvals.ts     two-step approvals
     ├── tickets.ts       IT tickets, including "install this app"
     ├── jml.ts           joiners, movers and leavers
-    ├── jobs/            work the app does by itself: dates, reminders, invites, emails
+    ├── ticket-clock.ts  time limits on tickets
+    ├── work-time.ts     working hours and holidays
+    ├── jobs/            work the app does by itself: dates, reminders, time limits, invites, emails
     ├── email.ts         writing and sending emails
     ├── days.ts          calendar days and time zones
     ├── upload/          staff, device and app lists from CSV or Excel
