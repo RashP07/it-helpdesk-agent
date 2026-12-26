@@ -117,7 +117,7 @@ export async function saveAnswers(tx: OrgTx, questions: Question[], answers: Opt
 
 // ---------------------------------------------------------------- Finding a person
 
-export type Someone = { id: string; name: string; email: string; number: string | null; active: boolean };
+export type Someone = { id: string; name: string; email: string; number: string | null; active: boolean; startsOn?: Date | null };
 
 /** Looks someone up by email or employee number. By name only if asked to, and only when one person has it. */
 export function finder<P extends Someone>(people: P[], byName: boolean) {
@@ -133,7 +133,7 @@ export function finder<P extends Someone>(people: P[], byName: boolean) {
       const email = /<([^>]+)>/.exec(written)?.[1] ?? written; // "Asha Rao <asha@company.com>"
       const text = email.trim().toLowerCase();
       const hit = byEmail.get(text) ?? byNumber.get(same(written));
-      if (hit) return hit.active ? hit : `${hit.name} has left the company.`;
+      if (hit) return hit.active ? hit : hit.startsOn ? `${hit.name} hasn't started yet.` : `${hit.name} has left the company.`;
       if (EMAIL.test(text)) return `Nobody has the email ${text}.`;
       const named = names.get(same(written)) ?? [];
       if (named.length === 1) {

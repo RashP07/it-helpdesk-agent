@@ -31,7 +31,7 @@ export function DeviceDialog({ device }: { device?: Device }) {
         <Field label="Serial number"><Input value={v.serial} onChange={(e) => setV({ ...v, serial: e.target.value })} maxLength={80} autoComplete="off" /></Field>
         <Field label="Model"><Input value={v.model} onChange={(e) => setV({ ...v, model: e.target.value })} maxLength={100} autoComplete="off" /></Field>
         <Select label="Type" value={v.type} onValueChange={(type) => setV({ ...v, type })} groups={[{ options: DEVICE_TYPES.map((t) => ({ value: t, label: DEVICE_TYPE_NAME[t] })) }]} />
-        <PersonPicker label="Who has it" value={v.owner} onChange={(owner) => setV({ ...v, owner })} placeholder="Nobody" />
+        <PersonPicker label="Who has it" value={v.owner} onChange={(owner) => setV({ ...v, owner })} placeholder="Nobody" coming />
         <Field label="Bought on" optional><Input type="date" value={v.purchased} onChange={(e) => setV({ ...v, purchased: e.target.value })} /></Field>
         <Field label="Warranty ends" optional><Input type="date" value={v.warranty} onChange={(e) => setV({ ...v, warranty: e.target.value })} /></Field>
       </div>

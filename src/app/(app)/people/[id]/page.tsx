@@ -5,6 +5,7 @@ import { Badge, Callout, Card, KeyValue, KeyValueItem } from "@/components";
 import { dbFor, type OrgDb } from "@/lib/db";
 import { requirePage } from "@/lib/auth/current-user";
 import { isoDay, waitingFor, withStandIn } from "@/lib/cover";
+import { sayDay } from "@/lib/days";
 import type { Role } from "@/lib/domain";
 import { APPROVER_ROLES } from "@/lib/permissions";
 import { Loading, NoAccess, PageShell } from "../../page-shell";
@@ -12,6 +13,7 @@ import { RoleBadge, TEXT_LINK } from "../../people";
 import { formOptions } from "../options";
 import { MoveForm } from "../move-form";
 import { LeaveButton } from "../leave-button";
+import { LastDay } from "../last-day";
 import { JoinForm } from "../join-form";
 import { DetailsForm, PersonApps } from "../person-forms";
 import { StandInCard } from "../../stand-in-card";
@@ -50,6 +52,7 @@ async function PersonContent({ params }: Props) {
   });
   if (!p) notFound();
   const self = p.id === user.id;
+  const coming = !p.active ? p.startsOn : null;
   const office = await db.office.findFirst({ where: { id: p.location } });
   const signIn: SignInState = p.account
     ? { kind: "connected", email: p.account.email, via: p.account.issuer.includes("google") ? "Google" : p.account.issuer.includes("microsoft") ? "Microsoft" : "a test account" }
@@ -66,7 +69,8 @@ async function PersonContent({ params }: Props) {
         <span>{p.title}</span>·<span>{p.department.name}</span>
         <RoleBadge role={p.role as Role} />
         {p.orgAdmin && <Badge tone="live">Company admin</Badge>}
-        {!p.active && <Badge tone="danger">Left</Badge>}
+        {coming ? <Badge tone="info">Starts {sayDay(coming)}</Badge> : !p.active && <Badge tone="danger">Left</Badge>}
+        {!self && p.endsOn && <Badge tone="warning">Last day {sayDay(p.endsOn)}</Badge>}
       </div>
 
       <Card>
@@ -119,7 +123,27 @@ async function PersonContent({ params }: Props) {
 
       <History db={db} rows={p.roleHistory} />
 
-      {!p.active ? (
+      {coming ? (
+        <>
+          <Callout tone="info" title={`${p.name} starts on ${sayDay(coming)}`}>Until then they can&apos;t sign in and have no access. On that day they get their starter apps automatically. You can invite them from then on.</Callout>
+          <section className="flex flex-col gap-3">
+            <h2 className="font-heading">Change the plan</h2>
+            <p className="m-0 text-small text-ink-2">A new first day, job or manager. Clear the first day to let them start now.</p>
+            <JoinForm
+              key={`${+coming}|${p.endsOn}|${p.title}`}
+              options={options!}
+              rejoin={{
+                id: p.id, name: p.name, email: p.email, title: p.title, departmentId: p.departmentId, location: p.location,
+                coming: { startsOn: isoDay(coming), endsOn: p.endsOn ? isoDay(p.endsOn) : "", role: p.role as Role, manager: p.manager && { value: p.manager.id, label: p.manager.name, meta: p.manager.title } },
+              }}
+            />
+          </section>
+          <section className="flex flex-col gap-3">
+            <h2 className="font-heading">Not joining after all</h2>
+            <div><LeaveButton employeeId={p.id} name={p.name} coming /></div>
+          </section>
+        </>
+      ) : !p.active ? (
         <>
           <Callout tone="neutral" title={`${p.name} has left`}>Their sign-in is blocked and their access was removed.</Callout>
           <section className="flex flex-col gap-3">
@@ -141,8 +165,12 @@ async function PersonContent({ params }: Props) {
             />
           </section>
           <section className="flex flex-col gap-3">
+            <h2 className="font-heading">Last day</h2>
+            <LastDay key={String(p.endsOn)} employeeId={p.id} name={p.name} current={p.endsOn && { day: isoDay(p.endsOn), said: sayDay(p.endsOn) }} />
+          </section>
+          <section className="flex flex-col gap-3">
             <h2 className="font-heading">Offboard</h2>
-            <p className="m-0 text-small text-ink-2">When someone leaves the company. You&apos;ll see everything that changes first.</p>
+            <p className="m-0 text-small text-ink-2">When someone leaves the company today. You&apos;ll see everything that changes first.</p>
             <div><LeaveButton employeeId={p.id} name={p.name} /></div>
           </section>
         </>
@@ -178,6 +206,7 @@ async function History({ db, rows }: { db: OrgDb; rows: HistoryRow[] }) {
     if (r.event === "REJOINED") return [`Came back as ${r.newTitle} (${ROLE_NAME[r.newRole ?? ""] ?? r.newRole}) in ${dept(r.newDepartmentId)}, ${loc(r.newLocation)}`];
     if (r.event === "ADDED") return [`Added from an uploaded list: ${r.newTitle} in ${dept(r.newDepartmentId)}, ${loc(r.newLocation)}`];
     if (r.event === "LEFT") return ["Left the company"];
+    if (r.event === "CANCELLED") return ["Was going to join, but didn't start"];
     const out: string[] = [];
     if (r.oldTitle !== r.newTitle) out.push(`Title: ${r.oldTitle} → ${r.newTitle}`);
     if (r.oldRole !== r.newRole) out.push(`Role: ${ROLE_NAME[r.oldRole ?? ""]} → ${ROLE_NAME[r.newRole ?? ""]}`);
@@ -194,7 +223,7 @@ async function History({ db, rows }: { db: OrgDb; rows: HistoryRow[] }) {
         {rows.map((r) => (
           <li key={r.id} className="border-s-2 border-line ps-3">
             <p className="m-0 text-caption text-ink-3">
-              {r.effectiveAt.toISOString().slice(0, 10)} · {r.source === "HR_SYNC" ? "from HR" : `by ${r.changedBy?.name ?? "IT"}`}
+              {r.effectiveAt.toISOString().slice(0, 10)} · {r.source === "HR_SYNC" ? "from HR" : r.source === "SCHEDULE" ? "by itself, on the date" : `by ${r.changedBy?.name ?? "IT"}`}
             </p>
             {lines(r).map((l) => <p key={l} className="m-0 text-small">{l}</p>)}
           </li>

@@ -6,6 +6,8 @@ import { change as recorded, refuse, type Result } from "@/lib/change";
 import type { OrgTx } from "@/lib/db";
 import { hashHrKey, newHrKey } from "@/lib/auth/hr-key";
 import type { Risk, Role } from "@/lib/domain";
+import { isTimeZone } from "@/lib/days";
+import { HERE_OR_COMING } from "@/lib/jml";
 import { APPROVER_ROLES } from "@/lib/permissions";
 
 export type { Result };
@@ -34,7 +36,7 @@ export const addOffice = (actor: CurrentUser, name: string) =>
 export const removeOffice = (actor: CurrentUser, id: string) =>
   change(actor, "settings_office_remove", { id }, async (tx) => {
     const office = (await tx.office.findFirst({ where: { id } })) ?? refuse("That office doesn't exist.");
-    const people = await tx.employee.count({ where: { location: id, active: true } });
+    const people = await tx.employee.count({ where: { location: id, ...HERE_OR_COMING } });
     if (people) refuse(`${people} ${people === 1 ? "person works" : "people work"} in ${office.name}. Move them first.`);
     if ((await tx.office.count()) === 1) refuse("Keep at least one office.");
     await tx.office.deleteMany({ where: { id } });
@@ -123,9 +125,17 @@ export const setBackupApprover = (actor: CurrentUser, employeeId: string | null)
   });
 
 /** The company's one setup row, made the first time something is saved in it. */
-export async function saveSetup(tx: OrgTx, data: { backupApproverId?: string | null; skipped?: string }) {
+export async function saveSetup(tx: OrgTx, data: { backupApproverId?: string | null; skipped?: string; timeZone?: string }) {
   if (!(await tx.companySetup.updateMany({ data })).count) await tx.companySetup.create({ data });
 }
+
+/** Decides when a day starts and ends: for first days, last days and reminders. */
+export const setTimeZone = (actor: CurrentUser, timeZone: string) =>
+  change(actor, "settings_time_zone", { timeZone }, async (tx) => {
+    if (!isTimeZone(timeZone)) refuse("Choose a time zone from the list.");
+    await saveSetup(tx, { timeZone });
+    return `The company's time zone is now ${timeZone}.`;
+  });
 
 // ---------------------------------------------------------------- The HR system's key
 

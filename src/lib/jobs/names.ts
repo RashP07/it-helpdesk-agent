@@ -1,0 +1,8 @@
+/** The work the app does by itself. What each one does is in runner.ts. */
+export const JOBS = {
+  DATES: { label: "First and last days", everyMinutes: 5 },
+  REMINDERS: { label: "Reminders about waiting requests", everyMinutes: 30 },
+  INVITES: { label: "Reminders about unused invites", everyMinutes: 60 },
+  EMAIL: { label: "Emails", everyMinutes: 1 },
+} as const;
+export type JobName = keyof typeof JOBS;

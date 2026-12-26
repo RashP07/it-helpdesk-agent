@@ -8,6 +8,9 @@
 // The key belongs to one company, so an event can only reach that company's people, whatever email it names.
 // It can't make anyone an IT admin. The same eventId is never carried out twice, so HR can safely send again.
 //
+// "startDate" on a joiner in the future: they get access on that day. "lastDay" on a leaver today or later: they
+// keep access through that day. Both are days, "2027-01-05". Without them, or with a day that has passed, it happens now.
+//
 // Add "dryRun": true to get the preview without changing anything.
 
 import { createHash } from "node:crypto";
@@ -15,7 +18,8 @@ import { z } from "zod";
 import { companyForHrKey, withinMinuteLimit } from "@/lib/auth/hr-key";
 import { dbFor, isUniqueClash, type OrgDb } from "@/lib/db";
 import { ROLES } from "@/lib/domain";
-import { applyJoin, applyLeave, applyMove, hrSync, planJoin, planLeave, planMove } from "@/lib/jml";
+import { isoDay, readDay, todayFor } from "@/lib/days";
+import { applyJoin, applyLastDay, applyLeave, applyMove, hrSync, planJoin, planLastDay, planLeave, planMove, type JoinInput } from "@/lib/jml";
 
 const MAX_BODY = 50_000;
 const PER_MINUTE = 120; // calls from one company, previews included
@@ -24,11 +28,12 @@ const perHour = () => Number(process.env.HR_EVENTS_PER_HOUR) || 500; // changes 
 
 const eventId = z.string().trim().min(1).max(100).optional();
 const email = z.string().trim().toLowerCase().email().max(200);
+const day = z.iso.date().nullable().optional();
 const Event = z.discriminatedUnion("event", [
   z.object({
     event: z.literal("employee.joined"),
     name: z.string().max(100), email, title: z.string().max(100), role: z.enum(ROLES).default("EMPLOYEE"),
-    department: z.string().max(20), managerEmail: email.nullable().optional(), location: z.string().max(40),
+    department: z.string().max(20), managerEmail: email.nullable().optional(), location: z.string().max(40), startDate: day, lastDay: day,
     eventId, dryRun: z.boolean().optional(),
   }),
   z.object({
@@ -39,7 +44,7 @@ const Event = z.discriminatedUnion("event", [
     newReportEmails: z.array(email).max(60).optional(),
     eventId, dryRun: z.boolean().optional(),
   }),
-  z.object({ event: z.literal("employee.left"), email, eventId, dryRun: z.boolean().optional() }),
+  z.object({ event: z.literal("employee.left"), email, lastDay: day, eventId, dryRun: z.boolean().optional() }),
 ]);
 
 const reply = (status: number, body: object) => Response.json(body, { status });
@@ -121,13 +126,19 @@ async function handle(db: OrgDb, org: { id: string; name: string }, ev: Ev): Pro
   if (ev.event === "employee.joined") {
     const gone = await missing([ev.managerEmail]);
     if (gone) return notFound(gone);
-    const input = { name: ev.name, email: ev.email, title: ev.title, role: ev.role, departmentId: ev.department, managerId: ev.managerEmail ? await idOf(ev.managerEmail) : null, location: ev.location };
+    // Someone HR already announced with a start date: this replaces what we knew about them.
+    const coming = await db.employee.findFirst({ where: { email: ev.email, active: false, startsOn: { not: null } }, select: { id: true } });
+    const input: JoinInput = { rejoinId: coming?.id, startsOn: ev.startDate, endsOn: ev.lastDay, name: ev.name, email: ev.email, title: ev.title, role: ev.role, departmentId: ev.department, managerId: ev.managerEmail ? await idOf(ev.managerEmail) : null, location: ev.location };
     return ev.dryRun ? preview(await planJoin(db, hr, input)) : result(await applyJoin(hr, input));
   }
 
   const employeeId = await idOf(ev.email);
   if (!employeeId) return notFound(ev.email);
 
+  if (ev.event === "employee.left" && ev.lastDay && readDay(ev.lastDay)! >= (await todayFor(db))) {
+    const input = { employeeId, endsOn: ev.lastDay };
+    return ev.dryRun ? preview(await planLastDay(db, hr, input)) : result(await applyLastDay(hr, input));
+  }
   if (ev.event === "employee.left") return ev.dryRun ? preview(await planLeave(db, hr, { employeeId })) : result(await applyLeave(hr, { employeeId }));
 
   const gone = await missing([ev.managerEmail, ...(ev.newReportEmails ?? [])]);
@@ -142,6 +153,10 @@ async function handle(db: OrgDb, org: { id: string; name: string }, ev: Ev): Pro
     location: ev.location,
     newReportIds: ev.newReportEmails ? ((await Promise.all(ev.newReportEmails.map(idOf))) as string[]) : undefined,
   };
+  if (!now.active && now.startsOn) {
+    const join: JoinInput = { ...input, location: input.location ?? now.location, name: now.name, email: now.email, rejoinId: now.id, startsOn: isoDay(now.startsOn), endsOn: now.endsOn && isoDay(now.endsOn) };
+    return ev.dryRun ? preview(await planJoin(db, hr, join)) : result(await applyJoin(hr, join));
+  }
   return ev.dryRun ? preview(await planMove(db, hr, input)) : result(await applyMove(hr, input));
 }
 

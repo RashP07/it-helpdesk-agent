@@ -11,6 +11,9 @@ const day = (s: string) => new Date(`${s}T09:00:00Z`);
 /** Empties one company, in dependency order. Its help articles stay, and so does the company itself. */
 export async function wipe(orgId: string) {
   const db = dbFor(orgId);
+  await db.email.deleteMany();
+  await db.job.deleteMany();
+  await db.reminder.deleteMany();
   await db.fixItem.deleteMany();
   await db.savedMatch.deleteMany();
   await db.companySetup.deleteMany();
@@ -93,6 +96,11 @@ export async function seedGlobex() {
   await db.fixItem.create({ data: { upload: "DEVICES", kind: "ROW", line: 7, about: "GLX-LT-2099", written: "GLX-LT-2099", problem: "This Globex row has no model.", createdAt: day("2026-12-05") } });
   await db.article.deleteMany({ where: { slug: "globex-seeded" } });
   await db.article.create({ data: { slug: "globex-seeded", title: "Globex visitor passes", body: "Ask the Globex front desk for a visitor pass.", roles: "all", updatedById: "glx_001" } });
+
+  // One email, one job that ran, one reminder.
+  await db.email.create({ data: { employeeId: "glx_003", kind: "WAITING_REQUESTS", subject: "1 request is waiting for your decision", body: "Hello Elena, a Globex Vault request is waiting.", status: "TEST", sentTo: "elena.rossi@globex.test", sentAt: day("2026-12-16"), createdAt: day("2026-12-16") } });
+  await db.job.create({ data: { name: "GLOBEX_SEEDED", nextRunAt: day("2027-12-31"), lastRunAt: day("2026-12-16") } });
+  await db.reminder.create({ data: { key: "globex-seeded", lastAt: day("2026-12-16") } });
 
   // The same numbers as Acme's first tickets.
   await db.ticket.createMany({

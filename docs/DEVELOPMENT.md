@@ -121,7 +121,36 @@ curl -X POST http://localhost:3000/api/hr-webhook \
 - **Limits:** 120 calls a minute and 500 changes an hour for each company (`HR_EVENTS_PER_HOUR`). The per-minute count is kept in memory, so with several servers each one counts for itself.
 - Add `"dryRun": true` to see the preview without changing anything.
 
+**Dates:** a joiner can have a `"startDate"` and a leaver a `"lastDay"`, both like `"2027-01-05"`. Sending the joiner again with another date changes the plan.
+
 Events: `employee.joined`, `employee.role_changed` / `employee.moved` (send only what changed: title, role, department, managerEmail, location, newReportEmails) and `employee.left`. Changes made this way show as "from HR" in the job history.
+
+## First days, last days and time zones
+
+A new joiner can have a **first day** in the future. Until then they can't sign in, have no apps and can't be chosen as a manager; IT already gets the laptop ticket. On the day they get their starter apps by themselves, and the admins hear that they can be invited now. A **last day** works the same way: the person works through that day and is offboarded after it. The admins get a week's notice. The person isn't told by the app.
+
+In the database, someone who hasn't started has `active = false` and a `startsOn`. Someone who left has no `startsOn`. Which day it is depends on the company's time zone (**Settings > Time zone**, UTC until it's set).
+
+## Work the app does by itself
+
+`src/instrumentation.ts` calls the job runner once a minute while the server runs. No separate queue service is needed.
+
+| Job | How often | What it does |
+|---|---|---|
+| `DATES` | 5 minutes | First and last days, and the week's notice |
+| `REMINDERS` | 30 minutes | Requests undecided for 2 working days: one message per approver (or their stand-in), at most 3 times, then the IT admins hear about it |
+| `INVITES` | 1 hour | Reminds people who haven't used an emailed invite, twice, 3 days apart |
+| `EMAIL` | 1 minute | Sends the emails that are waiting |
+
+- Each company has its own row per job in the `Job` table. That row is also the lock, so two servers never do the same job twice, and one company's problem doesn't stop another's.
+- A job asks "what should be true by now?", so whatever was missed while the server was off is caught up.
+- Reminders go out Monday to Friday, 9 to 17, in the company's time zone. Public holidays and other weekends aren't known yet.
+- The jobs need a server that keeps running. On a host that sleeps between visits, something has to wake it up.
+- `JOBS=off` stops them on one server.
+
+**Emails.** There's no mail service yet. In development, emails are written and kept under **Settings > Emails**, marked "Test, not sent". A live app writes none until a service is connected: `mailSender()` in `src/lib/email.ts` is the one place to add it. An email that fails is tried 6 times over about an hour. One cut off in the middle is marked failed instead of being sent twice. Emails are deleted after 90 days. An invite's link is made at the moment of sending and never stored.
+
+**Inviting many people** is under **People > Invite people**: everyone, or one department. A company can invite 1,000 people a day (`INVITES_PER_DAY`).
 
 ## Demo video and screenshots
 
@@ -147,6 +176,9 @@ src/
     ├── approvals.ts     two-step approvals
     ├── tickets.ts       IT tickets, including "install this app"
     ├── jml.ts           joiners, movers and leavers
+    ├── jobs/            work the app does by itself: dates, reminders, invites, emails
+    ├── email.ts         writing and sending emails
+    ├── days.ts          calendar days and time zones
     ├── upload/          staff, device and app lists from CSV or Excel
     ├── cover.ts         stand-in and backup approvers
     ├── setup.ts         the Home page's totals and checklist

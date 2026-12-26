@@ -1,6 +1,7 @@
 // Joiner, Mover, Leaver (plan Stage 11). When someone joins, changes job or leaves, their access,
 // requests and team follow automatically. IT admins run these from the People page; the HR system
-// runs them through /api/hr-webhook (as the HR system). Nobody can do it through the chat.
+// runs them through /api/hr-webhook (as the HR system). A start date or last day set earlier is carried
+// out when it comes, by the DATES job (as the schedule). Nobody can do any of it through the chat.
 //
 // Each change is planned first: plan*() reads the current state and returns what would happen
 // (in plain words) plus the exact operations. The People page shows the plan as a preview.
@@ -11,29 +12,36 @@ import { randomUUID } from "node:crypto";
 import { dbFor, everyRow, type OrgTx, type Prisma } from "@/lib/db";
 import type { CurrentUser } from "@/lib/auth/load-user";
 import { approverWithoutManager } from "@/lib/cover";
+import { addDays, isoDay, readDay, sayDay, todayFor } from "@/lib/days";
 import { ROLES, type Risk, type Role } from "@/lib/domain";
 import { decideAccess } from "@/lib/permissions";
 import { EMAIL, label } from "@/lib/text";
 import { openInstall, openTicket } from "@/lib/tickets";
 
-/** Who makes the change: an IT admin on the People page, or the HR system through the webhook. */
-export type HrSync = { id: "HR_SYNC"; role: "HR_SYNC"; name: string; org: CurrentUser["org"] };
-export const hrSync = (org: CurrentUser["org"]): HrSync => ({ id: "HR_SYNC", role: "HR_SYNC", name: "HR system", org });
-export type Actor = CurrentUser | HrSync;
-const isHr = (a: Actor): a is HrSync => a.role === "HR_SYNC";
+/** Who makes the change: an IT admin on the People page, the HR system through the webhook, or a date that came. */
+type System<T extends "HR_SYNC" | "SCHEDULE"> = { id: T; role: T; name: string; org: CurrentUser["org"] };
+export const hrSync = (org: CurrentUser["org"]): System<"HR_SYNC"> => ({ id: "HR_SYNC", role: "HR_SYNC", name: "HR system", org });
+/** Only carries out what an admin or the HR system set earlier. */
+export const schedule = (org: CurrentUser["org"]): System<"SCHEDULE"> => ({ id: "SCHEDULE", role: "SCHEDULE", name: "Schedule", org });
+export type Actor = CurrentUser | System<"HR_SYNC"> | System<"SCHEDULE">;
+const isHr = (a: Actor): a is System<"HR_SYNC"> => a.role === "HR_SYNC";
+const isSystem = (a: Actor): a is System<"HR_SYNC"> | System<"SCHEDULE"> => a.role === "HR_SYNC" || a.role === "SCHEDULE";
 /** The employee behind the change, if it's a person. */
-const personId = (a: Actor) => (isHr(a) ? null : a.id);
+const personId = (a: Actor) => (isSystem(a) ? null : a.id);
+
+/** Works here now, or starts later. Someone who starts later has active = false and a start date. */
+export const HERE_OR_COMING = { OR: [{ active: true }, { startsOn: { not: null } }] };
 
 type History = {
-  employeeId: string; event: "JOINED" | "REJOINED" | "MOVED" | "LEFT";
+  employeeId: string; event: "JOINED" | "REJOINED" | "MOVED" | "LEFT" | "CANCELLED";
   oldTitle?: string; newTitle?: string; oldRole?: string; newRole?: string;
   oldDepartmentId?: string; newDepartmentId?: string; oldManagerId?: string | null; newManagerId?: string | null;
   oldLocation?: string; newLocation?: string;
 };
 
 type Op =
-  | { t: "create"; data: { id: string; name: string; email: string; title: string; role: Role; location: string; departmentId: string; managerId: string | null } }
-  | { t: "update"; id: string; data: { name?: string; email?: string; title?: string; role?: Role; departmentId?: string; managerId?: string | null; location?: string; active?: boolean; orgAdmin?: boolean } }
+  | { t: "create"; data: { id: string; name: string; email: string; title: string; role: Role; location: string; departmentId: string; managerId: string | null; active?: boolean; startsOn?: Date | null; endsOn?: Date | null } }
+  | { t: "update"; id: string; data: { name?: string; email?: string; title?: string; role?: Role; departmentId?: string; managerId?: string | null; location?: string; active?: boolean; orgAdmin?: boolean; startsOn?: Date | null; endsOn?: Date | null } }
   | { t: "endSignIn"; employeeId: string }
   | { t: "endCover"; employeeId: string }
   | { t: "setManager"; id: string; managerId: string | null }
@@ -44,6 +52,7 @@ type Op =
   | { t: "unassign"; ticketId: string }
   | { t: "dropTicket"; ticketId: string; note: string }
   | { t: "rerouteTicket"; ticketId: string; approverId: string }
+  | { t: "describeTicket"; ticketId: string; description: string }
   | { t: "ticket"; title: string; description: string; category: string; priority: string; requesterId: string }
   | { t: "history"; data: History }
   | { t: "notify"; employeeId: string; text: string };
@@ -56,9 +65,10 @@ const APPROVER_ROLES: Role[] = ["MANAGER", "IT_ADMIN"];
 
 // ---------------------------------------------------------------- Inputs
 
-export type JoinInput = { name: string; email: string; title: string; role: Role; departmentId: string; managerId: string | null; location: string; rejoinId?: string };
+export type JoinInput = { name: string; email: string; title: string; role: Role; departmentId: string; managerId: string | null; location: string; /** Someone who left, or who hasn't started yet. */ rejoinId?: string; /** Days, "2027-01-05". No start date, or one that has come: they start now. */ startsOn?: string | null; endsOn?: string | null };
 export type MoveInput = { employeeId: string; title: string; role: Role; departmentId: string; managerId: string | null; location?: string; newReportIds?: string[] };
 export type LeaveInput = { employeeId: string };
+export type LastDayInput = { employeeId: string; endsOn: string | null };
 
 // ---------------------------------------------------------------- Shared helpers
 
@@ -137,12 +147,12 @@ async function itAdminCount(c: OrgTx, excluding: string) {
 const HR_NO_ADMINS = "The HR system can't make someone an IT admin. An IT admin or company admin does that on the People page.";
 
 function requireAdmin(actor: Actor) {
-  return isHr(actor) || actor.role === "IT_ADMIN" || actor.orgAdmin ? null : "Only IT admins and company admins can change who works here.";
+  return isSystem(actor) || actor.role === "IT_ADMIN" || actor.orgAdmin ? null : "Only IT admins and company admins can change who works here.";
 }
 
 /** An IT admin can't demote or remove the people who run the company's account. */
 function protectOrgAdmin(actor: Actor, e: { orgAdmin: boolean; name: string }) {
-  return e.orgAdmin && !isHr(actor) && !actor.orgAdmin ? `${e.name} is a company admin. Only another company admin can do this.` : null;
+  return e.orgAdmin && !isSystem(actor) && !actor.orgAdmin ? `${e.name} is a company admin. Only another company admin can do this.` : null;
 }
 
 const officeName = async (c: OrgTx, id: string) => (await c.office.findFirst({ where: { id } }))?.name ?? null;
@@ -176,10 +186,13 @@ export async function planJoin(c: OrgTx, actor: Actor, input: JoinInput): Promis
   const back = input.rejoinId ? await c.employee.findUnique({ where: { id: input.rejoinId }, include: { devices: true } }) : null;
   if (input.rejoinId && !back) errors.push("This person isn't in your company.");
   if (back?.active) errors.push(`${back.name} already works here.`);
+  const planned = back && !back.active ? back.startsOn : null; // they were already set to start on this day
+  const returning = !!back && (await c.roleHistory.count({ where: { employeeId: back.id, event: { not: "CANCELLED" } } })) > 0;
   if (name.length < 2) errors.push("Enter the person's full name.");
   const taken = await c.employee.findFirst({ where: { email } });
   if (!EMAIL.test(email)) errors.push("Enter a valid work email.");
   else if (taken?.active) errors.push("Someone already has that email.");
+  else if (taken?.startsOn && taken.id !== back?.id) errors.push(`${taken.name} has that email and is set to start on ${sayDay(taken.startsOn)}. Open their page to change it.`);
   else if (taken && taken.id !== back?.id) errors.push(`${taken.name} had that email and has left. If it's the same person, open their page and choose Rejoin. If it's someone new, first change the email on the old record.`);
   if (title.length < 2) errors.push("Enter a job title.");
   if (!ROLES.includes(input.role)) errors.push("Choose a role.");
@@ -188,36 +201,115 @@ export async function planJoin(c: OrgTx, actor: Actor, input: JoinInput): Promis
   const dept = await c.department.findFirst({ where: { id: input.departmentId } });
   if (!dept) errors.push("Choose a department.");
   if (input.role === "IT_ADMIN" && input.departmentId !== "IT") errors.push("Only people in IT can be IT admins.");
-  if (input.role === "IT_ADMIN" && isHr(actor)) errors.push(HR_NO_ADMINS);
+  // Unless an admin already chose that for someone who hasn't started: then HR may still change the rest.
+  if (input.role === "IT_ADMIN" && isHr(actor) && !(planned && back?.role === "IT_ADMIN")) errors.push(HR_NO_ADMINS);
   const managerError = await checkManager(c, input.managerId, null);
   if (managerError) errors.push(managerError);
+  const today = await todayFor(c);
+  const wanted = input.startsOn ? readDay(input.startsOn) : null;
+  if (input.startsOn && !wanted) errors.push("The first day isn't a real date.");
+  const startsOn = wanted && wanted > today ? wanted : null; // null: they start now
+  if (startsOn && startsOn > addDays(today, MAX_AHEAD)) errors.push("The first day is more than a year away. Check the date.");
+  const endsOn = input.endsOn ? readDay(input.endsOn) : null;
+  const endError = input.endsOn ? lastDayError(endsOn, startsOn ?? today) : null;
+  if (endError) errors.push(endError);
   if (errors.length) return { errors, changes, ops };
+  if (startsOn) return planLater(c, actor, { ...input, name, email, title }, { startsOn, endsOn, planned, back, returning, office: office!, department: dept!.name });
 
   const id = back?.id ?? randomUUID();
-  const data = { name, email, title, role: input.role, location: input.location, departmentId: input.departmentId, managerId: input.managerId };
-  ops.push(back ? { t: "update", id, data: { ...data, active: true } } : { t: "create", data: { id, ...data } });
-  if (back) changes.push("Bring them back with their old history. Nobody can sign in as them until you send a new invite");
-  changes.push(`${back ? "Rejoin" : "Create"} ${name} (${title}, ${dept!.name}, ${ROLE_LABEL[input.role]}), reporting to ${await nameOf(c, input.managerId)}`);
+  const data = { name, email, title, role: input.role, location: input.location, departmentId: input.departmentId, managerId: input.managerId, endsOn };
+  ops.push(back ? { t: "update", id, data: { ...data, active: true, startsOn: null } } : { t: "create", data: { id, ...data } });
+  if (returning) changes.push("Bring them back with their old history. Nobody can sign in as them until you send a new invite");
+  changes.push(`${returning ? "Rejoin" : planned ? "Start" : "Create"} ${name} (${title}, ${dept!.name}, ${ROLE_LABEL[input.role]}), reporting to ${await nameOf(c, input.managerId)}`);
+
+  if (endsOn) changes.push(`Stop their access after their last day, ${sayDay(endsOn)}`);
 
   const starter = birthright(await apps(c), input.departmentId);
   for (const a of starter) ops.push({ t: "grant", employeeId: id, appId: a.id });
   const starterNames = starter.map((a) => a.name).join(", ");
   if (starterNames) changes.push(`Give starter apps: ${starterNames}`);
-  ops.push({
-    t: "ticket", category: "HARDWARE", priority: "HIGH",
-    title: `${back ? "Rejoiner" : "New joiner"}: prepare a laptop for ${name}`,
-    description: `${name} joins ${dept!.name} as ${title} (${office}). Prepare and ship a laptop and set up their accounts.${back?.devices.length ? ` Still recorded with them from before: ${back.devices.map((d) => `${d.model} (${d.serial})`).join(", ")}.` : ""}`,
-    requesterId: personId(actor) ?? id,
-  });
-  changes.push("Open a ticket for IT to prepare a laptop");
+  // If they were planned, IT got that ticket weeks ago.
+  if (!planned) {
+    ops.push({ ...laptopTicket({ name, email, title, returning, office: office!, department: dept!.name, devices: back?.devices ?? [] }), requesterId: personId(actor) ?? id });
+    changes.push("Open a ticket for IT to prepare a laptop");
+  }
   if (input.role !== "EMPLOYEE") changes.push(`They can open the Approvals page as ${ROLE_LABEL[input.role]}`);
-  ops.push({ t: "history", data: { employeeId: id, event: back ? "REJOINED" : "JOINED", newTitle: title, newRole: input.role, newDepartmentId: input.departmentId, newManagerId: input.managerId, newLocation: input.location } });
+  ops.push({ t: "history", data: { employeeId: id, event: returning ? "REJOINED" : "JOINED", newTitle: title, newRole: input.role, newDepartmentId: input.departmentId, newManagerId: input.managerId, newLocation: input.location } });
   const notes = new Notes();
-  notes.add(id, `Welcome ${back ? "back " : ""}to ${actor.org.name}! You start as ${title} in ${dept!.name}.${starterNames ? ` Your starter apps are ready: ${starterNames}.` : ""}`);
-  notes.add(input.managerId, `${name} joins your team as ${title}. IT is preparing their laptop.`);
+  notes.add(id, `Welcome ${returning ? "back " : ""}to ${actor.org.name}! You start as ${title} in ${dept!.name}.${starterNames ? ` Your starter apps are ready: ${starterNames}.` : ""}`);
+  notes.add(input.managerId, planned ? `${name} starts today in your team as ${title}.` : `${name} joins your team as ${title}. IT is preparing their laptop.`);
   ops.push(...notes.ops());
   changes.push(`Notify ${notes.size === 1 ? name : `${name} and their manager`}`);
   return { errors, changes, ops };
+}
+
+const MAX_AHEAD = 366; // days
+
+function lastDayError(day: Date | null, from: Date) {
+  if (!day) return "The last day isn't a real date.";
+  if (day < from) return "The last day can't be before the first day, or in the past.";
+  return day > addDays(from, 3660) ? "The last day is more than ten years away. Check the date." : null;
+}
+
+type Laptop = { name: string; email: string; title: string; returning: boolean; office: string; department: string; startsOn?: Date; devices: { model: string; serial: string }[] };
+const LAPTOP_TITLE = "prepare a laptop for ";
+function laptopTicket(p: Laptop) {
+  return {
+    t: "ticket" as const, category: "HARDWARE", priority: "HIGH",
+    title: `${p.returning ? "Rejoiner" : "New joiner"}: ${LAPTOP_TITLE}${p.name}`,
+    description: `${p.name} joins ${p.department} as ${p.title} (${p.office})${p.startsOn ? ` on ${sayDay(p.startsOn)}` : ""}. Work email: ${p.email}. Prepare and ship a laptop and set up their accounts.${p.devices.length ? ` Still recorded with them from before: ${p.devices.map((d) => `${d.model} (${d.serial})`).join(", ")}.` : ""}`,
+  };
+}
+/** The laptop ticket IT still has open for someone who hasn't started. */
+const openLaptopTicket = (c: OrgTx, email: string) =>
+  c.ticket.findFirst({ where: { status: { in: ["OPEN", "IN_PROGRESS"] }, category: "HARDWARE", title: { contains: LAPTOP_TITLE }, description: { contains: `Work email: ${email}. ` } }, orderBy: { number: "desc" } });
+
+type Later = { startsOn: Date; endsOn: Date | null; planned: Date | null; back: Prisma.EmployeeGetPayload<{ include: { devices: true } }> | null; returning: boolean; office: string; department: string };
+
+/** Starts on a later day. Until then they can't sign in and have no access; only the laptop gets prepared. */
+async function planLater(c: OrgTx, actor: Actor, input: JoinInput, p: Later): Promise<Plan> {
+  const [changes, ops]: [string[], Op[]] = [[], []];
+  const { name, email, title } = input;
+  const id = p.back?.id ?? randomUUID();
+  const day = sayDay(p.startsOn);
+  const data = { name, email, title, role: input.role, location: input.location, departmentId: input.departmentId, managerId: input.managerId, active: false, startsOn: p.startsOn, endsOn: p.endsOn };
+  ops.push(p.back ? { t: "update", id, data } : { t: "create", data: { id, ...data } });
+  changes.push(`${name} starts on ${day} as ${title} (${p.department}, ${ROLE_LABEL[input.role]}), reporting to ${await nameOf(c, input.managerId)}`);
+  if (p.planned && +p.planned !== +p.startsOn) changes.push(`This replaces the earlier start date, ${sayDay(p.planned)}`);
+  changes.push("Until then they can't sign in and have no access. On that day they get their starter apps automatically");
+  if (p.endsOn) changes.push(`Stop their access after their last day, ${sayDay(p.endsOn)}`);
+
+  const ticket = laptopTicket({ name, email, title, returning: p.returning, office: p.office, department: p.department, startsOn: p.startsOn, devices: p.back?.devices ?? [] });
+  if (!p.planned) {
+    ops.push({ ...ticket, requesterId: personId(actor) ?? id });
+    changes.push("Open a ticket for IT to prepare a laptop before that day");
+  } else {
+    const open = await openLaptopTicket(c, p.back!.email);
+    if (open && open.description !== ticket.description) {
+      ops.push({ t: "describeTicket", ticketId: open.id, description: ticket.description });
+      changes.push(`Update IT's laptop ticket #${open.number}`);
+    }
+  }
+  const notes = new Notes();
+  if (input.managerId && (!p.planned || +p.planned !== +p.startsOn || p.back?.managerId !== input.managerId)) {
+    notes.add(input.managerId, `${name} joins your team as ${title} on ${day}.`);
+    changes.push("Notify their manager");
+  }
+  ops.push(...notes.ops());
+  return { errors: [], changes, ops };
+}
+
+/** Their first day has come. Planned from what's on their record now, so a change made since then counts. */
+export async function planStart(c: OrgTx, actor: Actor, id: string): Promise<Plan> {
+  const e = await c.employee.findUnique({ where: { id } });
+  if (!e || e.active || !e.startsOn || e.startsOn > (await todayFor(c))) return { errors: ["The start date was changed."], changes: [], ops: [] };
+  const noManager = await checkManager(c, e.managerId, null); // they may have left, or stopped being a manager
+  const plan = await planJoin(c, actor, {
+    name: e.name, email: e.email, title: e.title, role: e.role as Role, departmentId: e.departmentId, managerId: noManager ? null : e.managerId, location: e.location,
+    rejoinId: e.id, endsOn: e.endsOn && isoDay(e.endsOn),
+  });
+  if (noManager) plan.changes.push("Their manager can't be used any more, so they start without one");
+  return plan;
 }
 
 // ---------------------------------------------------------------- A new department or manager
@@ -286,8 +378,9 @@ export async function planMove(c: OrgTx, actor: Actor, input: MoveInput): Promis
 
   const e = await c.employee.findUnique({
     where: { id: input.employeeId },
-    include: { department: true, reports: { where: { active: true } }, ...withAccess },
+    include: { department: true, reports: { where: HERE_OR_COMING }, ...withAccess },
   });
+  if (e?.startsOn) return { errors: [`${e.name} hasn't started yet. Change their details on their page.`], changes, ops };
   if (!e || !e.active) return { errors: ["This person isn't an active employee."], changes, ops };
   if (e.id === actor.id) return { errors: ["You can't change your own job. Ask another IT admin."], changes, ops };
   const protectedError = protectOrgAdmin(actor, e);
@@ -463,12 +556,13 @@ export async function planLeave(c: OrgTx, actor: Actor, input: LeaveInput): Prom
     where: { id: input.employeeId },
     include: {
       grants: { include: { app: true } },
-      reports: { where: { active: true } },
+      reports: { where: HERE_OR_COMING },
       devices: true,
       approvalsRequested: { where: { status: "PENDING" }, include: { app: true } },
       ticketsAssigned: { where: { status: { in: ["OPEN", "IN_PROGRESS"] } }, orderBy: { number: "asc" } },
     },
   });
+  if (e?.startsOn && !e.active) return planCancelStart(c, actor, e, e.startsOn);
   if (!e || !e.active) return { errors: ["This person has already left."], changes, ops };
   if (e.id === actor.id) return { errors: ["You can't offboard yourself. Ask another IT admin."], changes, ops };
   const protectedError = protectOrgAdmin(actor, e);
@@ -478,7 +572,7 @@ export async function planLeave(c: OrgTx, actor: Actor, input: LeaveInput): Prom
   }
   if (e.role === "IT_ADMIN" && (await itAdminCount(c, e.id)) === 0) return { errors: ["This is the last IT admin; make someone else an IT admin first."], changes, ops };
 
-  ops.push({ t: "update", id: e.id, data: { active: false, orgAdmin: false } });
+  ops.push({ t: "update", id: e.id, data: { active: false, orgAdmin: false, endsOn: null } });
   ops.push({ t: "endSignIn", employeeId: e.id });
   ops.push({ t: "history", data: { employeeId: e.id, event: "LEFT", oldTitle: e.title, oldRole: e.role, oldDepartmentId: e.departmentId, oldManagerId: e.managerId, oldLocation: e.location } });
   changes.push(`Sign ${e.name} out everywhere and block sign-in`);
@@ -569,6 +663,63 @@ export async function planLeave(c: OrgTx, actor: Actor, input: LeaveInput): Prom
   return { errors: [], changes, ops };
 }
 
+/** They aren't coming after all. Nothing was given to them yet, so there's little to undo. */
+async function planCancelStart(c: OrgTx, actor: Actor, e: Prisma.EmployeeGetPayload<{ include: { devices: true } }>, startsOn: Date): Promise<Plan> {
+  const ops: Op[] = [
+    { t: "update", id: e.id, data: { startsOn: null, endsOn: null } },
+    { t: "history", data: { employeeId: e.id, event: "CANCELLED", oldTitle: e.title, oldRole: e.role, oldDepartmentId: e.departmentId, oldManagerId: e.managerId, oldLocation: e.location } },
+  ];
+  const changes = [`${e.name} doesn't start on ${sayDay(startsOn)}`];
+  const ticket = await openLaptopTicket(c, e.email);
+  if (ticket) {
+    ops.push({ t: "dropTicket", ticketId: ticket.id, note: "Not needed: they aren't joining" });
+    changes.push(`Close IT's laptop ticket #${ticket.number}`);
+  }
+  if (e.devices.length) {
+    ops.push({
+      t: "ticket", category: "HARDWARE", priority: "MEDIUM", title: `Not joining: get back what was prepared for ${e.name}`,
+      description: `${e.name} isn't joining. Already recorded with them: ${e.devices.map((d) => `${d.model} (${d.serial})`).join(", ")}.`, requesterId: personId(actor) ?? e.id,
+    });
+    changes.push(`Open a ticket to get back ${e.devices.length} device(s)`);
+  }
+  if (e.managerId) {
+    ops.push({ t: "notify", employeeId: e.managerId, text: `${e.name} isn't joining your team after all.` });
+    changes.push("Notify their manager");
+  }
+  return { errors: [], changes, ops };
+}
+
+/** Their last day has come and gone. */
+export async function planEnd(c: OrgTx, actor: Actor, id: string): Promise<Plan> {
+  const e = await c.employee.findUnique({ where: { id } });
+  if (!e?.active || !e.endsOn || e.endsOn >= (await todayFor(c))) return { errors: ["The last day was changed."], changes: [], ops: [] };
+  return planLeave(c, actor, { employeeId: id });
+}
+
+/**
+ * Sets, changes or removes someone's last day. The person isn't told: a last day can be news they should
+ * hear from someone, not from an app. Only admins see it.
+ */
+export async function planLastDay(c: OrgTx, actor: Actor, input: LastDayInput): Promise<Plan> {
+  const no = (error: string): Plan => ({ errors: [error], changes: [], ops: [] });
+  const adminError = requireAdmin(actor);
+  if (adminError) return no(adminError);
+  const e = await c.employee.findUnique({ where: { id: input.employeeId } });
+  if (!e || (!e.active && !e.startsOn)) return no("This person has already left.");
+  if (e.id === actor.id) return no("You can't set your own last day. Ask another IT admin.");
+  const protectedError = protectOrgAdmin(actor, e);
+  if (protectedError) return no(protectedError);
+  const update = (endsOn: Date | null): Op[] => [{ t: "update", id: e.id, data: { endsOn } }];
+  if (!input.endsOn) return e.endsOn ? { errors: [], changes: [`${e.name} has no last day any more. They stay until someone offboards them`], ops: update(null) } : no("There's no last day to remove.");
+
+  const day = readDay(input.endsOn);
+  const error = lastDayError(day, e.startsOn ?? (await todayFor(c)));
+  if (error || !day) return no(error ?? "The last day isn't a real date.");
+  if (e.orgAdmin && (await c.employee.count({ where: { orgAdmin: true, active: true, id: { not: e.id } } })) === 0) return no("This is the last company admin; make someone else one on the Settings page first.");
+  if (e.active && e.role === "IT_ADMIN" && (await itAdminCount(c, e.id)) === 0) return no("This is the last IT admin; make someone else an IT admin first.");
+  return { errors: [], changes: [`${e.name}'s last day is ${sayDay(day)}. After that day they're offboarded automatically: signed out, access removed, team and requests handed over`], ops: update(day) };
+}
+
 // ---------------------------------------------------------------- Apply
 
 export async function run(tx: OrgTx, actor: Actor, ops: Op[]) {
@@ -623,11 +774,14 @@ export async function run(tx: OrgTx, actor: Actor, ops: Op[]) {
       case "rerouteTicket":
         await tx.ticket.update({ where: { id: op.ticketId }, data: { approverId: op.approverId } });
         break;
+      case "describeTicket":
+        await tx.ticket.update({ where: { id: op.ticketId }, data: { description: op.description } });
+        break;
       case "ticket":
         await openTicket(tx, { title: op.title, description: op.description, category: op.category, priority: op.priority, requesterId: op.requesterId });
         break;
       case "history":
-        await tx.roleHistory.create({ data: { ...op.data, source: isHr(actor) ? "HR_SYNC" : "PEOPLE_PAGE", changedById: personId(actor) } });
+        await tx.roleHistory.create({ data: { ...op.data, source: isSystem(actor) ? actor.id : "PEOPLE_PAGE", changedById: personId(actor) } });
         break;
       case "notify":
         await tx.notification.create({ data: { employeeId: op.employeeId, text: op.text.slice(0, 1000) } });
@@ -637,20 +791,20 @@ export async function run(tx: OrgTx, actor: Actor, ops: Op[]) {
 }
 
 async function apply(
-  action: "jml_join" | "jml_rejoin" | "jml_move" | "jml_leave",
+  action: "jml_join" | "jml_rejoin" | "jml_move" | "jml_leave" | "jml_last_day",
   actor: Actor,
   input: unknown,
   plan: (c: OrgTx) => Promise<Plan>,
   subjectId: string | null,
 ): Promise<JmlResult & { employeeId?: string }> {
   const db = dbFor(actor.org.id);
-  // The audit log names an employee. For HR events that's the person changed, and the action says HR.
+  // The audit log names an employee. For HR events and dates that's the person changed, and the action says which.
   const log = async (c: OrgTx, subjectId: string | null | undefined, outcome: string, detail: string) => {
     // Someone who isn't in this company can't be named in its log (nothing was changed either).
     const who = personId(actor) ?? (subjectId ? (await c.employee.findUnique({ where: { id: subjectId }, select: { id: true } }))?.id : null);
     if (!who) return;
     await c.auditLog.create({
-      data: { actorId: who, action: isHr(actor) ? `${action}:hr_sync` : action, input: JSON.stringify(input), outcome, detail: detail.slice(0, 1000) },
+      data: { actorId: who, action: isSystem(actor) ? `${action}:${actor.id.toLowerCase()}` : action, input: JSON.stringify(input), outcome, detail: detail.slice(0, 1000) },
     });
   };
   try {
@@ -675,3 +829,8 @@ async function apply(
 export const applyJoin = (actor: Actor, input: JoinInput) => apply(input.rejoinId ? "jml_rejoin" : "jml_join", actor, input, (c) => planJoin(c, actor, input), input.rejoinId ?? null);
 export const applyMove = (actor: Actor, input: MoveInput) => apply("jml_move", actor, input, (c) => planMove(c, actor, input), input.employeeId);
 export const applyLeave = (actor: Actor, input: LeaveInput) => apply("jml_leave", actor, input, (c) => planLeave(c, actor, input), input.employeeId);
+export const applyLastDay = (actor: Actor, input: LastDayInput) => apply("jml_last_day", actor, input, (c) => planLastDay(c, actor, input), input.employeeId);
+
+/** What the DATES job runs. Each looks at the date again inside its transaction, in case an admin just changed it. */
+export const applyStart = (org: CurrentUser["org"], employeeId: string) => apply("jml_join", schedule(org), { employeeId }, (c) => planStart(c, schedule(org), employeeId), employeeId);
+export const applyEnd = (org: CurrentUser["org"], employeeId: string) => apply("jml_leave", schedule(org), { employeeId }, (c) => planEnd(c, schedule(org), employeeId), employeeId);

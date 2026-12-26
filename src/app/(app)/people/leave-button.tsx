@@ -6,7 +6,8 @@ import { Button, Dialog, DialogClose, toast } from "@/components";
 import { offboardEmployee, previewLeave, type Preview } from "./actions";
 import { PreviewBox } from "./preview";
 
-export function LeaveButton({ employeeId, name }: { employeeId: string; name: string }) {
+/** Offboards someone, or cancels the plan for someone who hasn't started (`coming`). */
+export function LeaveButton({ employeeId, name, coming = false }: { employeeId: string; name: string; coming?: boolean }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -19,25 +20,25 @@ export function LeaveButton({ employeeId, name }: { employeeId: string; name: st
         setOpen(o);
         if (o) { setPreview(null); start(async () => setPreview(await previewLeave({ employeeId }))); }
       }}
-      trigger={<Button variant="danger">Offboard {name}</Button>}
-      title={`Offboard ${name}?`}
-      description="This takes effect at once and can't be undone from here."
+      trigger={<Button variant="danger">{coming ? `${name} isn't joining` : `Offboard ${name}`}</Button>}
+      title={coming ? `Cancel ${name}'s start?` : `Offboard ${name}?`}
+      description={coming ? "Their record stays, so you can plan a new start later." : "This takes effect at once and can't be undone from here."}
       size="md"
       footer={
         <>
-          <DialogClose render={<Button variant="ghost">Cancel</Button>} />
+          <DialogClose render={<Button variant="ghost">{coming ? "Keep" : "Cancel"}</Button>} />
           <Button
             variant="danger"
             disabled={pending || !preview || preview.errors.length > 0}
             onClick={() =>
               start(async () => {
                 const r = await offboardEmployee({ employeeId });
-                toast(r.ok ? `${name} has been offboarded` : r.message, { tone: r.ok ? "success" : "danger" });
+                toast(r.ok ? coming ? `${name} isn't joining any more` : `${name} has been offboarded` : r.message, { tone: r.ok ? "success" : "danger" });
                 if (r.ok) { setOpen(false); router.refresh(); }
               })
             }
           >
-            Offboard
+            {coming ? "Cancel the start" : "Offboard"}
           </Button>
         </>
       }

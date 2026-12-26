@@ -15,17 +15,6 @@ export const isProvider = (p: unknown): p is Provider => typeof p === "string" &
 /** Set up only when both of its keys are filled in. */
 export const isConfigured = (p: Provider) => Boolean(process.env[PROVIDERS[p].id] && process.env[PROVIDERS[p].secret]);
 
-/**
- * This app's own address, which the provider sends people back to. A live app must say what it is
- * (APP_URL); only in development is it taken from the request.
- */
-export function appUrl(host: string | null) {
-  const set = process.env.APP_URL?.replace(/\/+$/, "");
-  if (set) return set;
-  if (process.env.NODE_ENV === "production") throw new Error("Set APP_URL in .env to this app's address, e.g. https://help.example.com");
-  return `http://${host ?? "localhost:3000"}`;
-}
-
 const configs = new Map<Provider, Promise<oidc.Configuration>>();
 
 function configFor(p: Provider) {

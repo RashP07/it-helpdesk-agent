@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { KeyIcon, PlusIcon, TrashIcon } from "@phosphor-icons/react";
 import {
+  Combobox,
   Badge, Button, Callout, Card, CheckboxChoice, CopyButton, Dialog, DialogClose, Field, IconButton, Input, Select, SwitchChoice,
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components";
@@ -11,7 +12,7 @@ import type { AppInput } from "@/lib/settings";
 import type { PersonOption } from "../people/actions";
 import { PersonPicker } from "../person-picker";
 import { useRun } from "../use-run";
-import { addDepartment, addOffice, makeHrKey, removeApp, removeDepartment, removeHrKey, removeOffice, saveApp, setBackupApprover, setOrgAdmin } from "./actions";
+import { setTimeZone, addDepartment, addOffice, makeHrKey, removeApp, removeDepartment, removeHrKey, removeOffice, saveApp, setBackupApprover, setOrgAdmin } from "./actions";
 
 type Item = { id: string; name: string; note?: string };
 
@@ -224,5 +225,18 @@ function AppDialog({ app, departments, trigger }: { app: AppInput; departments: 
         )}
       </div>
     </Dialog>
+  );
+}
+
+const zones = () => Intl.supportedValuesOf("timeZone");
+export function TimeZone({ current, now }: { current: string; now: string }) {
+  const [zone, setZone] = useState(current);
+  const { pending, run } = useRun();
+  const [all] = useState(() => [...new Set([current, "UTC", ...zones()])].map((z) => ({ value: z, label: z.replaceAll("_", " ") })));
+  return (
+    <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); run(() => setTimeZone(zone)); }}>
+      <div className="min-w-56 flex-1"><Combobox label="Time zone" hint={`There it's ${now} now.`} placeholder="Search, for example Kolkata" emptyText="Nothing matches. Try the nearest big city." options={all} value={zone} onValueChange={(z) => z && setZone(z)} /></div>
+      <Button type="submit" variant="secondary" disabled={pending || zone === current}>Save</Button>
+    </form>
   );
 }

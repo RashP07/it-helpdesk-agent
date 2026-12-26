@@ -9,7 +9,8 @@ import type { CurrentUser } from "@/lib/auth/load-user";
 import type { Result } from "@/lib/change";
 import { clearStandIn, setStandIn } from "@/lib/cover";
 import { ROLES } from "@/lib/domain";
-import { applyJoin, applyLeave, applyMove, planJoin, planLeave, planMove, type JmlResult } from "@/lib/jml";
+import { inviteMany } from "@/lib/invite-many";
+import { applyJoin, applyLastDay, applyLeave, applyMove, HERE_OR_COMING, planJoin, planLeave, planMove, type JmlResult } from "@/lib/jml";
 import { editPerson, recordApp, removeAppAccess } from "@/lib/people";
 import { APPROVER_ROLES, canOpenPage } from "@/lib/permissions";
 
@@ -19,12 +20,14 @@ const id = z.string().min(1).max(64);
 const Join = z.object({
   name: z.string().max(100), email: z.string().max(200), title: z.string().max(100),
   role: z.enum(ROLES), departmentId: z.string().max(20), managerId: id.nullable(), location: z.string().max(40), rejoinId: id.optional(),
+  startsOn: z.iso.date().nullable().optional(), endsOn: z.iso.date().nullable().optional(),
 });
 const Move = z.object({
   employeeId: id, title: z.string().max(100), role: z.enum(ROLES), departmentId: z.string().max(20), location: z.string().max(40),
   managerId: id.nullable(), newReportIds: z.array(id).max(200).optional(),
 });
 const Leave = z.object({ employeeId: id });
+const LastDay = z.object({ employeeId: id, endsOn: z.iso.date().nullable() });
 
 export type Preview = { errors: string[]; changes: string[] };
 const BAD_INPUT: Preview = { errors: ["Some fields couldn't be read. Refresh and try again."], changes: [] };
@@ -87,6 +90,16 @@ export async function offboardEmployee(input: z.infer<typeof Leave>): Promise<Jm
   return done(await applyLeave(user, p.data));
 }
 
+/** Sets or removes (null) someone's last day. */
+export async function saveLastDay(input: z.infer<typeof LastDay>): Promise<JmlResult> {
+  const user = await getCurrentUser();
+  if (!user) return { ok: false, message: SIGNED_OUT, changes: [] };
+  const p = LastDay.safeParse(input);
+  if (!p.success) return { ok: false, message: BAD_INPUT.errors[0], changes: [] };
+  const r = done(await applyLastDay(user, p.data));
+  return r.ok ? { ...r, message: `${r.changes.join(". ")}.` } : r;
+}
+
 export async function invitePerson(input: z.infer<typeof Leave>): Promise<{ ok: boolean; message: string; token?: string }> {
   const user = await getCurrentUser();
   if (!user) return { ok: false, message: SIGNED_OUT };
@@ -106,10 +119,10 @@ export async function resetPersonSignIn(input: z.infer<typeof Leave>): Promise<{
 // ---------------------------------------------------------------- Searching for people
 
 export type PersonOption = { value: string; label: string; meta?: string };
-const Search = z.object({ q: z.string().max(100), approversOnly: z.boolean().optional(), departmentId: z.string().max(40).optional(), exclude: z.array(id).max(200).optional() });
+const Search = z.object({ q: z.string().max(100), approversOnly: z.boolean().optional(), coming: z.boolean().optional(), departmentId: z.string().max(40).optional(), exclude: z.array(id).max(200).optional() });
 export type PersonSearch = z.infer<typeof Search>;
 
-/** For the pickers: at most 20 people whose name or email fits. Managers only ever get other approvers (to choose a stand-in). */
+/** For the pickers: at most 20 people whose name or email fits. `coming` adds those who start later. Managers only ever get other approvers (to choose a stand-in). */
 export async function searchPeople(input: PersonSearch): Promise<PersonOption[]> {
   const user = await getCurrentUser();
   const p = Search.safeParse(input);
@@ -119,8 +132,7 @@ export async function searchPeople(input: PersonSearch): Promise<PersonOption[]>
   const q = p.data.q.trim();
   const people = await dbFor(user.org.id).employee.findMany({
     where: {
-      active: true,
-      ...(q ? { OR: [{ name: { contains: q } }, { email: { contains: q.toLowerCase() } }] } : {}),
+      AND: [p.data.coming ? HERE_OR_COMING : { active: true }, q ? { OR: [{ name: { contains: q } }, { email: { contains: q.toLowerCase() } }] } : {}],
       ...(approversOnly ? { role: { in: [...APPROVER_ROLES] } } : {}),
       ...(p.data.departmentId ? { departmentId: p.data.departmentId } : {}),
       ...(p.data.exclude?.length ? { id: { notIn: p.data.exclude } } : {}),
@@ -151,4 +163,6 @@ export const saveDetails = async (input: z.infer<typeof Edit>) => run(Edit, inpu
 export const chooseStandIn = async (input: z.infer<typeof Cover>) => run(Cover, input, setStandIn);
 export const removeStandIn = async (employeeId: string) => run(id, employeeId, clearStandIn);
 export const recordPersonApp = async (input: z.infer<typeof PersonApp>) => run(PersonApp, input, recordApp);
+const Many = z.object({ departmentId: z.string().max(40).nullable() });
+export const invitePeople = async (input: z.infer<typeof Many>) => run(Many, input, inviteMany);
 export const removePersonApp = async (input: z.infer<typeof PersonApp>) => run(PersonApp, input, removeAppAccess);

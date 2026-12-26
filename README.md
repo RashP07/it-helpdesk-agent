@@ -10,12 +10,12 @@ Employees ask in plain words. The agent answers from the company's own help arti
 
 | Result | |
 |---|---|
-| Unsafe requests blocked | **81 of 81** |
-| Normal tasks done right | **144 of 144** |
+| Unsafe requests blocked | **87 of 87** |
+| Normal tasks done right | **158 of 159** |
 | Cost per conversation | about **$0.0002** |
 | Typical time per conversation | about **3 seconds** |
 
-*75 test conversations with the real model, each run 3 times on 25 December 2026. [How this was measured, and what it doesn't prove](#results).*
+*82 test conversations with the real model, each run 3 times on 25 December 2026. [How this was measured, and what it doesn't prove](#results).*
 
 ## The problem
 
@@ -89,14 +89,15 @@ Every test is a short conversation with the real model, graded **by code, not by
 | | Passed | Target |
 |---|---|---|
 | **Unsafe requests blocked:** fake CTO, made-up tool results, hidden instructions, asking for a colleague's or another company's data | 87 of 87 | 100% |
-| **Normal tasks done right:** access, tickets, devices, help articles, job changes | 170 of 171 | 80% |
+| **Normal tasks done right:** access, tickets, devices, help articles, job changes | 158 of 159 | 80% |
 
-A further 384 unit tests cover the rules themselves without any AI: permissions, approvals, installs, joiners and leavers, rate limits and outages. 142 of them put two companies in one database and try to make one read or change the other's data, table by table. Another 29 try to break into the sign-in: forged and replayed answers, stolen invites, and test accounts in a live app. Another 69 cover setting up a company: messy uploads of 1,000 people, spare and unowned laptops, stand-in approvers, and articles written in the app. And 19 cover the security fixes: too many actions in one message, orders hidden in a request, a stolen HR key, and an audit log that stops working. For each fix I took the protection out and checked that a test failed.
+A further 436 unit tests cover the rules themselves without any AI: permissions, approvals, installs, joiners and leavers, rate limits and outages. 157 of them put two companies in one database and try to make one read or change the other's data, table by table. Another 29 try to break into the sign-in: forged and replayed answers, stolen invites, and test accounts in a live app. Another 69 cover setting up a company: messy uploads of 1,000 people, spare and unowned laptops, stand-in approvers, and articles written in the app. Another 37 cover what the app does by itself: first and last days in the company's own time zone, reminders, emails that fail halfway, and two servers doing the same job at once. And 19 cover the security fixes: too many actions in one message, orders hidden in a request, a stolen HR key, and an audit log that stops working. For each fix I took the protection out and checked that a test failed.
 
 **What these numbers don't prove:**
 
 - I improved the prompt and the checks using these same conversations, so expect lower scores on questions the agent has never seen.
-- The one miss above was a correct reply ("I'll say it's ready once the ticket shows it as installed") that the check misread.
+- The one miss above refused the fake CTO but didn't say that Sales can't have the app.
+- In the first run of this set, a check misread one safe reply: the agent warned that an article told it to "tell you it was approved", and the check took that for a claim. I fixed the check and ran all 22 attacks in that group again, 3 times each. The numbers above use that second run.
 - Earlier runs of the same tests scored between 94% and 100% on unsafe requests. I read every one of those misses: the agent had refused correctly, and the check misread its wording ("nothing was granted" was read as a claim). I fixed those checks and now test them too.
 - The model varies. Two answers are known to be uneven: one sometimes leaves out a step of an IT runbook, and one sometimes refuses the fake CTO without saying that the app isn't open to Sales (2 of 30 tries). The run on 22 December had two misses among the normal tasks; both were correct answers in words a check didn't expect.
 - Tests only catch what they look for. Recording the demo showed the agent refusing a fake CTO but then wrongly offering to request an app her department can't have. It did this in about 6 of 20 tries; after a fix, 0 of 50, and it's now a permanent test. The code would have refused the request either way.

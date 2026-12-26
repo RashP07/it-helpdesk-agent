@@ -32,11 +32,11 @@ export async function planDevices(c: OrgTx, actor: CurrentUser, { rows, mapping,
   const cell = reader(mapping);
   const [here, people] = await Promise.all([
     c.device.findMany(),
-    c.employee.findMany({ select: { id: true, name: true, email: true, employeeNumber: true, active: true } }),
+    c.employee.findMany({ select: { id: true, name: true, email: true, employeeNumber: true, active: true, startsOn: true } }),
   ]);
   const names = new Map(people.map((p) => [p.id, p.name]));
   const bySerial = new Map(here.map((d) => [same(d.serial), d]));
-  const find = finder(people.map((p) => ({ ...p, number: p.employeeNumber })), options.byName);
+  const find = finder(people.map((p) => ({ ...p, active: p.active || !!p.startsOn, number: p.employeeNumber })), options.byName);
   const order = dateOrder(rows.flatMap((r) => [cell(r, "purchased"), cell(r, "warranty")]));
   const dates = options.dates ?? (order === "MDY" ? "MDY" : "DMY");
 
@@ -149,7 +149,8 @@ export const saveDevice = (actor: CurrentUser, input: DeviceInput): Promise<Resu
     if (others.some((d) => d.id !== old?.id && same(d.serial) === same(serial))) refuse("Another device already has that serial number.");
     const owner = input.ownerId ? await tx.employee.findUnique({ where: { id: input.ownerId } }) : null;
     // Someone who left can still have a laptop to give back, but nobody gives them a new one.
-    if (input.ownerId && !owner?.active && input.ownerId !== old?.ownerId) refuse("Choose someone who works here.");
+    // Someone who starts later can: it gets prepared before their first day.
+    if (input.ownerId && !owner?.active && !owner?.startsOn && input.ownerId !== old?.ownerId) refuse("Choose someone who works here.");
     const data = { serial, model, type: input.type, ownerId: input.ownerId, purchasedAt, warrantyEndsAt };
     if (old) await tx.device.update({ where: { id: old.id }, data });
     else await tx.device.create({ data });

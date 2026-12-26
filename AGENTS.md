@@ -78,6 +78,9 @@ when adding components. In server components, import icons from `@phosphor-icons
 - A tool that creates or changes something sets `changes: true`; one that returns text typed by other
   people sets `othersText: true` and passes that text through `quote()`.
 - Outside the agent, write the audit row in the same transaction as the change: `change()` in `src/lib/change.ts` does both.
+- Work the app does by itself is a job in `src/lib/jobs`. It must be safe to run twice and to run late: check what should be true now, and look at the row again inside the transaction.
+- "Today" for a person's dates is `todayFor(db)` (`src/lib/days.ts`), the day where the company is. Someone with `active = false` and a `startsOn` hasn't started yet; they didn't leave.
+- Emails go through `writeEmails()` (`src/lib/email.ts`), in the same transaction as their cause. No links, tokens or text typed by employees in the saved copy.
 - Clean text people type or upload with `label()` or `lines()` (`src/lib/text.ts`) before saving it.
 - Companies can have thousands of people: page lists, use the searching pickers in `src/app/(app)/person-picker.tsx`, and read long
   lists with `everyRow` (`src/lib/db.ts`), because SQLite refuses very long ones.

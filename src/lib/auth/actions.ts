@@ -8,7 +8,8 @@ import { REASONS, TEST_ISSUER, colleagueIsHere, createCompany } from "./accounts
 import { isDemoUser } from "./demo-users";
 import { backTo, finishSignIn } from "./finish";
 import { demoSignInOn, signUpOpen } from "./mode";
-import { appUrl, beginSignIn, isConfigured, isProvider } from "./oidc";
+import { appUrl } from "./app-url";
+import { beginSignIn, isConfigured, isProvider } from "./oidc";
 import { clearNewCompany, clearSession, readNewCompany, writeSession, writeTrip, type Intent } from "./session";
 
 const Goal = z.discriminatedUnion("kind", [

@@ -22,7 +22,7 @@ import { TEST_ISSUER, createInvite, readInvite, resetSignIn, userForSession } fr
 import { continueWith, continueWithTestAccount, signInAs, startCompany } from "@/lib/auth/actions";
 import { loadUser, type CurrentUser } from "@/lib/auth/load-user";
 import { runTool } from "@/lib/agent/run-tool";
-import { appUrl } from "@/lib/auth/oidc";
+import { appUrl } from "@/lib/auth/app-url";
 import { readSession } from "@/lib/auth/session";
 import { allCompaniesDb, dbFor } from "@/lib/db";
 import { applyLeave, applyMove, hrSync } from "@/lib/jml";

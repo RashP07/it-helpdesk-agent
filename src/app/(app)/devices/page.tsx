@@ -36,7 +36,7 @@ async function Content({ searchParams }: Props) {
   };
   const [total, toFix] = await Promise.all([db.device.count({ where }), db.fixItem.count({ where: { upload: "DEVICES" } })]);
   const page = Math.min(pageFrom(wanted), Math.max(1, Math.ceil(total / PAGE_SIZE)));
-  const devices = await db.device.findMany({ where, include: { owner: { select: { id: true, name: true, title: true, active: true } } }, orderBy: [{ serial: "asc" }, { id: "asc" }], skip: (page - 1) * PAGE_SIZE, take: PAGE_SIZE });
+  const devices = await db.device.findMany({ where, include: { owner: { select: { id: true, name: true, title: true, active: true, startsOn: true } } }, orderBy: [{ serial: "asc" }, { id: "asc" }], skip: (page - 1) * PAGE_SIZE, take: PAGE_SIZE });
   const today = isoDay(new Date());
   const href = (n: number) => `/devices?${new URLSearchParams({ ...(query && { q: query }), ...(free === "1" && { free: "1" }), page: String(n) })}`;
 
@@ -64,7 +64,7 @@ async function Content({ searchParams }: Props) {
                 <TableCell>{d.model}<div className="text-caption text-ink-3">{DEVICE_TYPE_NAME[d.type as DeviceType]} <span className="mono">{d.serial}</span></div></TableCell>
                 <TableCell>
                   {d.owner ? <Link className={TEXT_LINK} href={`/people/${d.owner.id}`}>{d.owner.name}</Link> : <span className="text-ink-3">Nobody</span>}
-                  {d.owner && !d.owner.active && <Badge tone="warning" className="ms-2">Left, not returned</Badge>}
+                  {d.owner && !d.owner.active && (d.owner.startsOn ? <Badge className="ms-2">Starts {isoDay(d.owner.startsOn)}</Badge> : <Badge tone="warning" className="ms-2">Left, not returned</Badge>)}
                 </TableCell>
                 <TableCell>
                   {d.warrantyEndsAt ? day(d.warrantyEndsAt) : <span className="text-ink-3">Not known</span>}

@@ -34,6 +34,7 @@ export const removeDepartment = async (input: string) => run(id, input, settings
 export const saveApp = async (input: z.infer<typeof App>) => run(App, input, settings.saveApp);
 export const removeApp = async (input: string) => run(id, input, settings.removeApp);
 export const setBackupApprover = async (input: string | null) => run(id.nullable(), input, settings.setBackupApprover);
+export const setTimeZone = async (input: string) => run(z.string().min(1).max(60), input, settings.setTimeZone);
 export const removeHrKey = async () => run(z.null(), null, settings.removeHrKey);
 export async function makeHrKey(): Promise<Result & { key?: string }> {
   const user = await getCurrentUser();

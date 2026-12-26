@@ -3,7 +3,8 @@
 
 import { redirect } from "next/navigation";
 import { backTo, finishSignIn } from "@/lib/auth/finish";
-import { appUrl, completeSignIn } from "@/lib/auth/oidc";
+import { appUrl } from "@/lib/auth/app-url";
+import { completeSignIn } from "@/lib/auth/oidc";
 import { takeTrip } from "@/lib/auth/session";
 
 export async function GET(req: Request, { params }: { params: Promise<{ provider: string }> }) {

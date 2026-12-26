@@ -84,6 +84,7 @@ export async function planPeople(c: OrgTx, actor: CurrentUser, { rows, mapping, 
     const [a, b] = [number ? byNumber.get(same(number)) : undefined, byEmail.get(email)];
     if (a && b && a !== b) { wrong(`Employee number ${number} is ${a.name}'s, but the email is ${b.name}'s.`); continue; }
     const person = a ?? b;
+    if (person?.startsOn && !person.active) { wrong(`${person.name} hasn't started yet. Change their details on their page.`); continue; }
     if (person && !person.active) { wrong(`${person.name} left the company. If they're back, open their page and choose Rejoin.`); continue; }
     if (person && a && !b && name && same(name) !== same(person.name)) {
       wrong(`Employee number ${number} is ${person.name}'s, but the name and email are both different. If it's the same person, change them on their page.`);

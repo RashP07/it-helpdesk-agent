@@ -50,6 +50,9 @@ model Organization {
   savedMatches   SavedMatch[]
   fixItems       FixItem[]
   articles       Article[]
+  emails         Email[]
+  jobs           Job[]
+  reminders      Reminder[]
 }
 
 /// Choices about the company itself, made after it was created. One row per company, made when first needed.
@@ -61,6 +64,8 @@ model CompanySetup {
   backupApproverId String?
   // Checklist steps the company chose to skip: a comma list of step ids (see src/lib/setup.ts).
   skipped          String       @default("")
+  // Decides when a day starts and ends for start dates, last days and reminders, e.g. "Asia/Kolkata".
+  timeZone         String       @default("UTC")
   backupApprover   Employee?    @relation(fields: [orgId, backupApproverId], references: [orgId, id], onDelete: Restrict)
 }
 
@@ -102,6 +107,10 @@ model Employee {
   orgAdmin       Boolean      @default(false)
   location       String // an Office id, e.g. "LONDON"
   active         Boolean      @default(true)
+  // Days, as midnight UTC (see src/lib/days.ts). startsOn is only set while they haven't started yet
+  // (active is false until then). endsOn is the last day they work here; their access stops after it.
+  startsOn       DateTime?
+  endsOn         DateTime?
   departmentId   String
   department     Department   @relation(fields: [orgId, departmentId], references: [orgId, id])
   managerId      String?
@@ -138,6 +147,8 @@ model Employee {
   backupFor          CompanySetup[]
   fixItems           FixItem[]
   articlesSaved      Article[]
+  emails             Email[]        @relation("EmailTo")
+  emailsAsked        Email[]        @relation("EmailAskedBy")
 
   @@unique([orgId, id])
   @@unique([orgId, email])
@@ -429,7 +440,7 @@ model RoleHistory {
   org             Organization @relation(fields: [orgId], references: [id])
   id              String       @id @default(cuid())
   employeeId      String
-  event           String // JOINED | REJOINED | ADDED (was already here, from a file) | MOVED | LEFT
+  event           String // JOINED | REJOINED | ADDED (was already here, from a file) | MOVED | LEFT | CANCELLED (never started)
   oldTitle        String?
   newTitle        String?
   oldRole         String?
@@ -441,7 +452,7 @@ model RoleHistory {
   oldLocation     String?
   newLocation     String?
   effectiveAt     DateTime     @default(now())
-  // PEOPLE_PAGE or UPLOAD (an admin, in changedById), SIGN_UP, or HR_SYNC (the HR webhook)
+  // PEOPLE_PAGE or UPLOAD (an admin, in changedById), SIGN_UP, HR_SYNC (the HR webhook), or SCHEDULE (a date came)
   source          String
   changedById     String?
   employee        Employee     @relation("RoleHistorySubject", fields: [orgId, employeeId], references: [orgId, id])
@@ -515,4 +526,58 @@ model Article {
   updatedBy   Employee?    @relation(fields: [orgId, updatedById], references: [orgId, id], onDelete: Restrict)
 
   @@unique([orgId, slug])
+}
+
+// An email the app wrote. An invite's link is never in here: it's made at the moment of sending.
+model Email {
+  orgId      String       @default("")
+  org        Organization @relation(fields: [orgId], references: [id])
+  id         String       @id @default(cuid())
+  employeeId String // sent to the address on their record at that moment
+  kind       String // INVITE | INVITE_REMINDER | WAITING_REQUESTS | LAST_DAY
+  subject    String
+  body       String // plain text; {{link}} stands for the invite link
+  // WAITING | SENDING | SENT | TEST (development: kept here, not sent) | FAILED | DROPPED (no longer needed)
+  status     String       @default("WAITING")
+  attempts   Int          @default(0)
+  nextTryAt  DateTime     @default(now())
+  sentTo     String?
+  sentAt     DateTime?
+  problem    String?
+  // For invites: the admin who asked for it.
+  askedById  String?
+  createdAt  DateTime     @default(now())
+  employee   Employee     @relation("EmailTo", fields: [orgId, employeeId], references: [orgId, id])
+  askedBy    Employee?    @relation("EmailAskedBy", fields: [orgId, askedById], references: [orgId, id], onDelete: Restrict)
+
+  @@index([orgId, status, nextTryAt])
+  @@index([orgId, employeeId, kind])
+  @@index([orgId, createdAt])
+}
+
+// Work the app does by itself (src/lib/jobs). One row per company and job. runningUntil is the lock:
+// whoever sets it runs the job, so two servers never do the same work.
+model Job {
+  orgId        String       @default("")
+  org          Organization @relation(fields: [orgId], references: [id])
+  id           String       @id @default(cuid())
+  name         String // DATES | REMINDERS | INVITES | EMAIL
+  nextRunAt    DateTime     @default(now())
+  runningUntil DateTime?
+  lastRunAt    DateTime?
+  problem      String? // why the last run failed, or null
+
+  @@unique([orgId, name])
+}
+
+// What has been reminded about, so nobody is told the same thing again and again.
+model Reminder {
+  orgId  String       @default("")
+  org    Organization @relation(fields: [orgId], references: [id])
+  id     String       @id @default(cuid())
+  key    String // e.g. "approval:<id>:<who decides>"
+  count  Int          @default(1)
+  lastAt DateTime     @default(now())
+
+  @@unique([orgId, key])
 }

@@ -10,12 +10,13 @@
 import type { CurrentUser } from "@/lib/auth/load-user";
 import { change, refuse, type Result } from "@/lib/change";
 import { dbFor, type OrgTx } from "@/lib/db";
+import { isoDay } from "@/lib/days";
 import type { Role } from "@/lib/domain";
 import { APPROVER_ROLES, canOpenPage } from "@/lib/permissions";
 
 /** A calendar day, as midnight UTC. */
 export const dayOf = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
-export const isoDay = (d: Date) => d.toISOString().slice(0, 10);
+export { isoDay };
 
 type StandIn = { id: string; name: string; active: boolean; role: string };
 type Away = { name: string; standIn: StandIn | null; standInFrom: Date | null; standInUntil: Date | null };

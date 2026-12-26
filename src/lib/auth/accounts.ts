@@ -9,8 +9,10 @@
 // Runs before we know the company, so it may look across companies. Everything it writes for an
 // existing company goes through dbFor().
 
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { allCompaniesDb, dbFor, isUniqueClash, type OrgTx } from "@/lib/db";
+import { sayDay } from "@/lib/days";
+import { hashToken as hash, INVITE_DAYS, makeInvite } from "./invites";
 import { loadUser, type CurrentUser } from "./load-user";
 import { demoSignInOn } from "./mode";
 
@@ -28,7 +30,6 @@ export type Identity = {
 export const TEST_ISSUER = "local-test";
 const GOOGLE = "https://accounts.google.com";
 const MICROSOFT = "https://login.microsoftonline.com/";
-const INVITE_DAYS = 7;
 
 export type SessionData = { employeeId?: string; accountId?: string };
 
@@ -46,7 +47,6 @@ export const REASONS = {
 } as const;
 export type Reason = keyof typeof REASONS;
 
-const hash = (token: string) => createHash("sha256").update(token).digest("hex");
 const clean = (email: string) => email.trim().toLowerCase();
 const usable = (i: Identity) => i.issuer !== TEST_ISSUER || demoSignInOn();
 
@@ -94,16 +94,15 @@ export async function createInvite(actor: CurrentUser, employeeId: string): Prom
   };
   if (actor.role !== "IT_ADMIN" && !actor.orgAdmin) return refuse("Only IT admins and company admins can invite people.");
   const e = await db.employee.findUnique({ where: { id: employeeId }, include: { account: true } });
+  if (e?.startsOn && !e.active) return refuse(`${e.name} starts on ${sayDay(e.startsOn)}. You can invite them from that day.`);
   if (!e || !e.active) return refuse("This person isn't an active employee.");
   if (e.account) return refuse(`${e.name} already signs in with their own account.`);
   if (e.orgAdmin && !actor.orgAdmin) return refuse(`${e.name} is a company admin. Only a company admin can invite them.`);
 
-  const token = randomBytes(32).toString("base64url");
   const message = `Invite link made for ${e.name}. It works once, for ${INVITE_DAYS} days.`;
-  await db.$transaction(async (tx) => {
-    await tx.invite.deleteMany({ where: { employeeId } });
-    await tx.invite.create({ data: { employeeId, tokenHash: hash(token), createdById: actor.id, expiresAt: new Date(Date.now() + INVITE_DAYS * 86_400_000) } });
+  const token = await db.$transaction(async (tx) => {
     await audit(actor, "invite_create", { employeeId }, { ok: true, message }, tx);
+    return makeInvite(tx, employeeId, actor.id);
   });
   return { ok: true, message, token };
 }

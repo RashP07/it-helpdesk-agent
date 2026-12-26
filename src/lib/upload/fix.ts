@@ -46,7 +46,7 @@ export const fixOwners = (actor: CurrentUser, input: { itemIds: string[]; ownerI
     const items = await tx.fixItem.findMany({ where: { id: { in: input.itemIds }, kind: "OWNER" } });
     if (!items.length) refuse(GONE);
     const owner = await tx.employee.findUnique({ where: { id: input.ownerId } });
-    if (!owner?.active) return refuse("Choose someone who works here.");
+    if (!owner?.active && !owner?.startsOn) return refuse("Choose someone who works here.");
     await tx.device.updateMany({ where: { id: { in: items.map((i) => i.deviceId!) } }, data: { ownerId: owner.id } });
     await tx.fixItem.deleteMany({ where: { id: { in: items.map((i) => i.id) } } });
     return `${owner.name} now has ${items.length} ${items.length === 1 ? "device" : "devices"} from the list.`;

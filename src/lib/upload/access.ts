@@ -17,7 +17,7 @@ export async function planAccess(c: OrgTx, actor: CurrentUser, { rows, mapping, 
   const cell = reader(mapping);
   const [apps, people, grants] = await Promise.all([
     c.app.findMany({ include: { departments: true }, orderBy: { name: "asc" } }),
-    c.employee.findMany({ select: { id: true, name: true, email: true, employeeNumber: true, active: true, departmentId: true } }),
+    c.employee.findMany({ select: { id: true, name: true, email: true, employeeNumber: true, active: true, startsOn: true, departmentId: true } }),
     c.grant.findMany({ select: { employeeId: true, appId: true } }),
   ]);
   const problem = accessAdmin(actor) ?? mappingProblem("access", mapping, 60) ?? (apps.length ? null : "Add your apps in Settings first, so the list has something to match.");

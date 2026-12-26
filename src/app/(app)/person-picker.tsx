@@ -25,7 +25,7 @@ function usePeople(filter: Omit<PersonSearch, "q">, first: PersonOption[]) {
 /** The picked people stay in the list, or their names couldn't be shown. */
 const keep = (picked: PersonOption[], found: PersonOption[]) => [...picked, ...found.filter((f) => !picked.some((p) => p.value === f.value))];
 
-type Props = { label: string; hint?: string; placeholder?: string; approversOnly?: boolean; departmentId?: string; exclude?: string[]; disabled?: boolean };
+type Props = { label: string; hint?: string; placeholder?: string; approversOnly?: boolean; /** Also people who start later. */ coming?: boolean; departmentId?: string; exclude?: string[]; disabled?: boolean };
 
 export function PersonPicker({ value, onChange, label, hint, placeholder = "Search by name or email", ...filter }: Props & { value: PersonOption | null; onChange: (p: PersonOption | null) => void }) {
   const { disabled, ...rest } = filter;

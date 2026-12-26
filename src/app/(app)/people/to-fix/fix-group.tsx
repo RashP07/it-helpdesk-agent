@@ -24,7 +24,7 @@ export function FixGroup({ group: g }: { group: Group }) {
         <div className="flex flex-wrap items-end gap-2">
           {g.kind !== "ROW" && (
             <>
-              <div className="min-w-56 flex-1"><PersonPicker label={g.kind === "MANAGER" ? "Manager" : "Who has it"} value={who} onChange={setWho} approversOnly={g.kind === "MANAGER"} /></div>
+              <div className="min-w-56 flex-1"><PersonPicker label={g.kind === "MANAGER" ? "Manager" : "Who has it"} value={who} onChange={setWho} approversOnly={g.kind === "MANAGER"} coming={g.kind !== "MANAGER"} /></div>
               <Button variant="primary" disabled={pending || !who} onClick={save}>Save</Button>
             </>
           )}
