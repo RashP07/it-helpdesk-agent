@@ -86,6 +86,8 @@ when adding components. In server components, import icons from `@phosphor-icons
 - Working hours, weekends and holidays come from `loadHours()` (`src/lib/work-time.ts`), never from fixed days. A ticket reaches IT through `openTicket()` or `decideTicket()`, which start its time limit; a setting that changes working time must call `resetClocks()`.
 - Someone with `active = false` and a `startsOn` hasn't started yet; they didn't leave.
 - Chats are private. The only part anyone else may read is a question and answer its owner marked as bad, through `src/lib/feedback.ts`. Never show IT more of a chat than that, and never send feedback comments to the model.
+- Analytics gives totals only: no names, and it never reads what a message says. A new call to the AI service saves its price with `saveAiUse()`.
+  Reports take their period from `src/lib/period.ts`, so two pages never disagree.
 - Emails go through `writeEmails()` (`src/lib/email.ts`), in the same transaction as their cause. No links, tokens or text typed by employees in the saved copy.
 - Clean text people type or upload with `label()` or `lines()` (`src/lib/text.ts`) before saving it.
 - Companies can have thousands of people: page lists, use the searching pickers in `src/app/(app)/person-picker.tsx`, and read long

@@ -28,7 +28,7 @@ export function modelName() {
   return model;
 }
 
-export type LlmUsage = { promptTokens: number; completionTokens: number; costUsd: number };
+export type LlmUsage = { promptTokens: number; completionTokens: number; /** null: the provider didn't say. */ costUsd: number | null };
 
 /** Why a model call failed, in terms the app can act on. Never carries the key or the request. */
 export type LlmFailure = "timeout" | "unreachable" | "busy" | "credits" | "config" | "down";
@@ -90,7 +90,7 @@ export async function complete(
   const u = response.usage as (ChatCompletion["usage"] & { cost?: number }) | undefined;
   return {
     response,
-    usage: { promptTokens: u?.prompt_tokens ?? 0, completionTokens: u?.completion_tokens ?? 0, costUsd: u?.cost ?? 0 },
+    usage: { promptTokens: u?.prompt_tokens ?? 0, completionTokens: u?.completion_tokens ?? 0, costUsd: u?.cost ?? null },
   };
 }
 
@@ -100,9 +100,9 @@ export function embeddingModelName() {
 }
 
 /** Embeds texts in one call. Returns one vector per text, in order, and the cost. */
-export async function embed(texts: string[]): Promise<{ vectors: number[][]; costUsd: number }> {
+export async function embed(texts: string[]): Promise<{ vectors: number[][]; promptTokens: number; costUsd: number | null }> {
   const response = await getClient().embeddings.create({ model: embeddingModelName(), input: texts });
   const vectors = [...response.data].sort((a, b) => a.index - b.index).map((d) => d.embedding);
-  const cost = (response.usage as { cost?: number } | undefined)?.cost ?? 0;
-  return { vectors, costUsd: cost };
+  const u = response.usage as { prompt_tokens?: number; cost?: number } | undefined;
+  return { vectors, promptTokens: u?.prompt_tokens ?? 0, costUsd: u?.cost ?? null };
 }

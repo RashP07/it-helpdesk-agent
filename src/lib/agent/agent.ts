@@ -2,6 +2,7 @@
 // results go back to the model, until it writes a reply. The model never runs anything itself.
 
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
+import { saveAiUse } from "@/lib/ai-use";
 import { complete, failureMessage, LlmError, classify, type LlmUsage } from "@/lib/llm";
 import type { CurrentUser } from "@/lib/auth/load-user";
 import { rejectTool, runTool } from "./run-tool";
@@ -22,7 +23,7 @@ export type AgentReply = {
   reply: string;
   steps: ToolStep[];
   /** models: the model used for each call, in order. */
-  usage: LlmUsage & { calls: number; models: string[] };
+  usage: LlmUsage & { costUsd: number; calls: number; models: string[] };
 };
 
 /**
@@ -61,7 +62,8 @@ export async function runAgent(
     usage.calls++;
     usage.promptTokens += u.promptTokens;
     usage.completionTokens += u.completionTokens;
-    usage.costUsd += u.costUsd;
+    usage.costUsd += u.costUsd ?? 0;
+    await saveAiUse(user.org.id, "CHAT", { model, ...u });
 
     const message = response.choices[0]?.message;
     if (!message) throw new Error("The model returned no message.");

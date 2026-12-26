@@ -188,6 +188,18 @@ The rules are in `src/lib/feedback.ts`.
 
 Writing and checking is in `src/lib/audit.ts`, reading in `src/lib/audit-view.ts`. A new action needs a plain name in `ACTIONS` there; a test reminds you.
 
+## Analytics
+
+IT admins and company admins get one page of totals for the last 7, 30, 90 or 365 days.
+
+- **Worked out from the real rows each time**, so it matches the Tickets pages. All reports take their period from `src/lib/period.ts`: whole days on the company's calendar.
+- **Finished by the agent alone** is the share of chats where the agent did something, nobody marked the answer as bad, nobody had to approve, and the person had no ticket opened in the chat or in the 24 hours after. Chats where it used no tool ("thanks") are left out. It can't prove that a problem is gone.
+- **Usual time to finish** is the middle value in working time, without holds. It starts when the time limit starts, so raising a ticket's priority or opening it again starts it again.
+- **The cost of the AI** is saved for each call in the `AiUse` table (`src/lib/ai-use.ts`): the model, the amount of text and the price, never the question or the person. A failed save never stops an answer. Calls that time out have no price.
+- **Chats stay private.** The page reads when messages were sent and the saved result of each tool, never the words, and shows no names.
+
+The sums are in `src/lib/analytics.ts`, with every definition at the top.
+
 ## Demo video and screenshots
 
 ```bash
@@ -201,7 +213,7 @@ Drives the real app in a hidden Edge or Chrome window, on its own database (`dem
 
 ```
 src/
-├── app/(app)/           pages: home, chat, requests, approvals, tickets, people, devices, articles, audit, settings
+├── app/(app)/           pages: home, chat, requests, approvals, tickets, people, devices, articles, analytics, audit, settings
 ├── app/api/             chat (streams the agent's steps), hr-webhook
 ├── components/          Caret UI components (copied in as source)
 └── lib/
@@ -216,6 +228,9 @@ src/
     ├── feedback.ts      ratings of answers and tickets
     ├── audit.ts         writing audit rows, and noticing changed ones
     ├── audit-view.ts    search, the story of a request, the download
+    ├── analytics.ts     the totals on the Analytics page
+    ├── ai-use.ts        saves what each AI call cost
+    ├── period.ts        "last 30 days", the same on every report
     ├── work-time.ts     working hours and holidays
     ├── jobs/            work the app does by itself: dates, reminders, time limits, invites, audit check, emails
     ├── email.ts         writing and sending emails

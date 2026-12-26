@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BookOpenTextIcon, ChatCircleDotsIcon, CheckSquareOffsetIcon, GearIcon, HouseIcon, LaptopIcon, ListMagnifyingGlassIcon, ThumbsUpIcon, TicketIcon, TrayIcon, UsersThreeIcon } from "@phosphor-icons/react";
+import { BookOpenTextIcon, ChartBarIcon, ChatCircleDotsIcon, CheckSquareOffsetIcon, GearIcon, HouseIcon, LaptopIcon, ListMagnifyingGlassIcon, ThumbsUpIcon, TicketIcon, TrayIcon, UsersThreeIcon } from "@phosphor-icons/react";
 import { NavGroup, NavItem } from "@/components";
 import type { PageId } from "@/lib/permissions";
 
@@ -13,6 +13,7 @@ const ICONS: Record<PageId, React.ReactNode> = {
   approvals: <CheckSquareOffsetIcon />,
   tickets: <TicketIcon />,
   feedback: <ThumbsUpIcon />,
+  analytics: <ChartBarIcon />,
   people: <UsersThreeIcon />,
   devices: <LaptopIcon />,
   articles: <BookOpenTextIcon />,

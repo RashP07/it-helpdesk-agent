@@ -1,6 +1,7 @@
 // Finds the help-document sections closest in meaning to a question, among their own company's articles that their role may read.
 
 import type { CurrentUser } from "@/lib/auth/load-user";
+import { saveAiUse } from "@/lib/ai-use";
 import { dbFor } from "@/lib/db";
 import { embed, embeddingModelName } from "@/lib/llm";
 import { canReadDoc } from "./parse";
@@ -27,6 +28,12 @@ export function cosine(a: ArrayLike<number>, b: ArrayLike<number>) {
 /** Below this similarity a section isn't treated as an answer. */
 export const MIN_SCORE = 0.4; // measured: related questions 0.47+, unrelated 0.36 or less
 
+/** How the search tool words its result. Feedback and Analytics read these back from saved steps. */
+export const FOUND = "Found in: ";
+export const NOT_FOUND = "No help article matches this question.";
+/** The articles named in a saved step, or none. */
+export const titlesIn = (message: string) => (message.startsWith(FOUND) ? message.slice(FOUND.length).split("; ") : []);
+
 export type DocHit = { slug: string; title: string; section: string; content: string; score: number };
 
 export async function searchDocs(query: string, user: Pick<CurrentUser, "org" | "role">, limit = 3): Promise<DocHit[]> {
@@ -35,7 +42,8 @@ export async function searchDocs(query: string, user: Pick<CurrentUser, "org" | 
     canReadDoc(c.roles, user.role),
   );
   if (chunks.length === 0) return [];
-  const { vectors } = await embed([query]);
+  const { vectors, ...use } = await embed([query]);
+  await saveAiUse(user.org.id, "SEARCH", { model: embeddingModelName(), ...use });
   const q = vectors[0];
   return chunks
     .map((c) => ({

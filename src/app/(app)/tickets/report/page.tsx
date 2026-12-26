@@ -2,9 +2,10 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { Badge, Card, CardText, LinkButton, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components";
 import { requirePage } from "@/lib/auth/current-user";
-import { DAY_MS, sayDay, zoneOf, localTime } from "@/lib/days";
+import { sayDay, zoneOf, localTime } from "@/lib/days";
 import { dbFor } from "@/lib/db";
 import { TICKET_PRIORITIES } from "@/lib/domain";
+import { PERIODS, periodName, periodStart, readPeriod } from "@/lib/period";
 import { timeReport } from "@/lib/tickets";
 import { sayMins } from "@/lib/work-time";
 import { Loading, NoAccess, PageShell } from "../../page-shell";
@@ -20,7 +21,6 @@ export default function ReportPage({ searchParams }: Search) {
   );
 }
 
-const PERIODS = [7, 30, 90, 365];
 const words = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
 const share = (part: number, all: number) => `${Math.floor((part / all) * 100)}%`; // never 100% when one was late
 
@@ -28,10 +28,11 @@ async function Content({ searchParams }: Search) {
   const { user, allowed } = await requirePage("tickets");
   if (!allowed) return <NoAccess page="this report" role={user.role} />;
   const q = await searchParams;
-  const days = PERIODS.find((d) => String(d) === q.days) ?? 30;
+  const days = readPeriod(q.days);
   const page = pageFrom(q.page);
   const now = new Date();
-  const [{ finished, lateNow }, zone] = await Promise.all([timeReport(user, new Date(+now - days * DAY_MS), now), zoneOf(dbFor(user.org.id))]);
+  const zone = await zoneOf(dbFor(user.org.id));
+  const { finished, lateNow } = await timeReport(user, periodStart(zone, days, now).at, now);
   const late = finished.filter((t) => t.late);
   const rows = [...TICKET_PRIORITIES].reverse().map((p) => {
     const all = finished.filter((t) => t.priority === p);
@@ -63,7 +64,7 @@ async function Content({ searchParams }: Search) {
       <p className="m-0 text-ink-2">Tickets the IT team finished, and whether that was within the time limit. Late times are working time. Waiting for a manager and time on hold don&apos;t count.</p>
       <nav aria-label="Period" className="flex flex-wrap gap-2">
         {PERIODS.map((d) => (
-          <LinkButton key={d} size="sm" variant={d === days ? "primary" : "secondary"} render={<Link href={`/tickets/report?days=${d}`} aria-current={d === days ? "page" : undefined} />}>{d === 365 ? "Last year" : `Last ${d} days`}</LinkButton>
+          <LinkButton key={d} size="sm" variant={d === days ? "primary" : "secondary"} render={<Link href={`/tickets/report?days=${d}`} aria-current={d === days ? "page" : undefined} />}>{periodName(d)}</LinkButton>
         ))}
       </nav>
 

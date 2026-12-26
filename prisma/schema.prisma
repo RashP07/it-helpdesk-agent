@@ -56,6 +56,7 @@ model Organization {
   reminders      Reminder[]
   feedback       Feedback[]
   holidays       Holiday[]
+  aiUse          AiUse[]
 }
 
 /// Choices about the company itself, made after it was created. One row per company, made when first needed.
@@ -442,6 +443,21 @@ model AuditLog {
 }
 
 /// The last number given to an audit row, and what the last check found. One per company.
+// One call to the AI service and its price (src/lib/ai-use.ts). Never what was asked, or by whom.
+model AiUse {
+  orgId            String       @default("")
+  org              Organization @relation(fields: [orgId], references: [id])
+  id               String       @id @default(cuid())
+  at               DateTime     @default(now())
+  kind             String // CHAT | SEARCH | ARTICLE
+  model            String
+  promptTokens     Int          @default(0)
+  completionTokens Int          @default(0)
+  costUsd          Float? // empty: the service didn't give a price
+
+  @@index([orgId, at])
+}
+
 model AuditHead {
   orgId     String       @unique @default("")
   org       Organization @relation(fields: [orgId], references: [id])

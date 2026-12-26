@@ -48,7 +48,7 @@ async function ingest(orgId: string, folder: string) {
       data: rows.map(({ doc, s }, i) => ({ docSlug: doc.slug, docTitle: doc.title, section: s.section, content: s.content, roles: rolesOf(doc), embedding: toBytes(vectors[i]), model })),
     });
   });
-  console.log(`${orgId}: imported ${docs.length} documents as ${rows.length} sections with ${model}. Cost: $${costUsd.toFixed(6)}${edited.size ? ` Kept ${edited.size} edited in the app.` : ""}`);
+  console.log(`${orgId}: imported ${docs.length} documents as ${rows.length} sections with ${model}. Cost: $${(costUsd ?? 0).toFixed(6)}${edited.size ? ` Kept ${edited.size} edited in the app.` : ""}`);
   for (const d of docs) console.log(`  ${d.slug.padEnd(22)} ${String(d.sections.length).padStart(2)} sections  readers: ${d.roles === "all" ? "everyone" : d.roles.join(", ")}`);
 }
 
@@ -60,7 +60,7 @@ async function refreshOld() {
   for (const a of await allCompaniesDb.article.findMany({ where: { updatedById: { not: null } } })) {
     const db = dbFor(a.orgId);
     if (await db.docChunk.count({ where: { docSlug: a.slug, model: embeddingModelName() } })) continue;
-    const rows = await chunksFor(a);
+    const rows = await chunksFor(a.orgId, a);
     await db.$transaction((tx) => replaceChunks(tx, a.slug, rows));
   }
 }

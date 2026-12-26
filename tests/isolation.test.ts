@@ -343,6 +343,10 @@ describe("at the end", () => {
     const [was, is] = [before, after].map((all) => JSON.parse(all.AuditHead[0]));
     expect(is).toEqual({ ...was, lastSeq: was.lastSeq + hers.length, seal: is.seal, sealKey: is.sealKey });
     after.AuditHead = before.AuditHead;
+    // Nora at Globex searched the help articles above, so its price is in Globex's own costs. Just that one.
+    const costs = after.AiUse.filter((row) => !before.AiUse.includes(row)).map((row) => JSON.parse(row));
+    expect(costs).toEqual([expect.objectContaining({ orgId: "globex", kind: "SEARCH", model: "isolation-embed" })]);
+    after.AiUse = after.AiUse.filter((row) => before.AiUse.includes(row));
     for (const m of OWNED) expect(after[m.name], m.name).toEqual(before[m.name]);
   });
 

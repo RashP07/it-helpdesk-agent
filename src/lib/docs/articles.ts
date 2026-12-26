@@ -3,6 +3,7 @@
 // nothing is saved, so the agent never answers from half an article.
 
 import type { CurrentUser } from "@/lib/auth/load-user";
+import { saveAiUse } from "@/lib/ai-use";
 import { change, refuse, type Result } from "@/lib/change";
 import { dbFor, type OrgTx } from "@/lib/db";
 import { embed, embeddingModelName } from "@/lib/llm";
@@ -26,10 +27,11 @@ const articlesAdmin = (actor: CurrentUser) => (canOpenPage(actor, "articles") ? 
 export type ArticleText = { slug: string; title: string; body: string; roles: string };
 
 /** The rows the search reads for one article. Calls the embedding service, so run it outside a transaction. */
-export async function chunksFor(a: ArticleText) {
+export async function chunksFor(orgId: string, a: ArticleText) {
   const sections = sectionsOf(a.body);
-  const { vectors } = await embed(sections.map((s) => embeddingText(a, s)));
+  const { vectors, ...use } = await embed(sections.map((s) => embeddingText(a, s)));
   const model = embeddingModelName();
+  await saveAiUse(orgId, "ARTICLE", { model, ...use });
   return sections.map((s, i) => ({ docSlug: a.slug, docTitle: a.title, section: s.section, content: s.content, roles: a.roles, embedding: toBytes(vectors[i]), model }));
 }
 
@@ -62,7 +64,7 @@ export async function saveArticle(actor: CurrentUser, input: ArticleInput): Prom
   const slug = old?.slug ?? `${title.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "article"}-${crypto.randomUUID().slice(0, 6)}`;
   let rows: Awaited<ReturnType<typeof chunksFor>>;
   try {
-    rows = await chunksFor({ slug, title, body, roles: input.roles });
+    rows = await chunksFor(actor.org.id, { slug, title, body, roles: input.roles });
   } catch (err) {
     console.error("[articles] embedding failed:", err instanceof Error ? err.message : err);
     return { ok: false, message: "The AI service couldn't be reached, so nothing was saved. Your text is still here: try again in a minute." };

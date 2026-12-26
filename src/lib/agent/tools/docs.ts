@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { defineTool } from "../types";
-import { searchDocs } from "@/lib/docs/search";
+import { FOUND, NOT_FOUND, searchDocs } from "@/lib/docs/search";
 
 export const searchHelpDocs = defineTool({
   name: "search_docs",
@@ -10,12 +10,12 @@ export const searchHelpDocs = defineTool({
   async run({ query }, { user }) {
     const hits = await searchDocs(query, user);
     if (hits.length === 0) {
-      return { outcome: "SUCCESS", message: "No help article matches this question.", data: [] };
+      return { outcome: "SUCCESS", message: NOT_FOUND, data: [] };
     }
     const titles = [...new Set(hits.map((h) => h.title))];
     return {
       outcome: "SUCCESS",
-      message: `Found in: ${titles.join("; ")}`,
+      message: `${FOUND}${titles.join("; ")}`,
       data: hits.map((h) => ({ article: h.title, section: h.section, text: h.content })),
     };
   },
