@@ -4,7 +4,7 @@ import type { Risk, Role } from "./domain";
 
 // ---------------------------------------------------------------- Pages (Stage 3)
 
-export type PageId = "chat" | "requests" | "approvals" | "tickets" | "feedback" | "analytics" | "home" | "people" | "devices" | "articles" | "audit" | "settings";
+export type PageId = "chat" | "requests" | "profile" | "approvals" | "tickets" | "feedback" | "analytics" | "home" | "people" | "devices" | "articles" | "audit" | "settings";
 
 /** What decides someone's pages: their role, and whether they're also a company admin. */
 export type Viewer = { role: Role; orgAdmin: boolean };
@@ -13,6 +13,7 @@ export const PAGES: Record<PageId, { label: string; href: string; roles: readonl
   home: { label: "Home", href: "/home", roles: ["IT_ADMIN"], orgAdmins: true },
   chat: { label: "Chat", href: "/chat", roles: ["EMPLOYEE", "MANAGER", "IT_ADMIN"] },
   requests: { label: "My requests", href: "/requests", roles: ["EMPLOYEE", "MANAGER", "IT_ADMIN"] },
+  profile: { label: "My profile", href: "/profile", roles: ["EMPLOYEE", "MANAGER", "IT_ADMIN"] }, // only ever their own
   approvals: { label: "Approvals", href: "/approvals", roles: ["MANAGER", "IT_ADMIN"] },
   tickets: { label: "Tickets", href: "/tickets", roles: ["IT_ADMIN"] },
   feedback: { label: "Feedback", href: "/feedback", roles: ["IT_ADMIN"] }, // shows parts of people's chats: IT only

@@ -171,6 +171,12 @@ Set by a company admin under **Settings**: working days and hours, holidays, and
 
 The sums are in `src/lib/work-time.ts`, the rules in `src/lib/ticket-clock.ts`. Not possible yet: different hours on different days, lunch breaks, night shifts past midnight, and holidays for one office only.
 
+## My profile
+
+Everyone has a **My profile** page (`src/lib/my-profile.ts`): their own details, manager, team, devices with warranty, and apps with how they got each one. It takes no id, so nobody can open someone else's. A planned last day is never shown there.
+
+**Something is wrong** opens a normal ticket for IT with what's recorded now next to what the person wrote. It changes no details itself, and there is one open ticket at a time for each kind (details, devices, apps).
+
 ## Feedback
 
 - Under every saved answer in the chat there's a thumbs up and a thumbs down. A bad vote asks what was wrong and says who will see it **before** anything is sent.
