@@ -56,7 +56,7 @@ async function PersonContent({ params }: Props) {
   const coming = !p.active ? p.startsOn : null;
   const office = await db.office.findFirst({ where: { id: p.location } });
   const signIn: SignInState = p.account
-    ? { kind: "connected", email: p.account.email, via: p.account.issuer.includes("google") ? "Google" : p.account.issuer.includes("microsoft") ? "Microsoft" : "a test account" }
+    ? { kind: "connected", email: p.account.email, via: p.account.issuer.includes("google") ? "Google" : p.account.issuer.includes("microsoft") ? "Microsoft" : null }
     : p.invite && p.invite.expiresAt > new Date() ? { kind: "invited", until: p.invite.expiresAt.toISOString().slice(0, 10) } : { kind: "none" };
   const options = self ? null : await formOptions(user);
   const apps = p.active ? await db.app.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true, risk: true } }) : [];
@@ -129,7 +129,7 @@ async function PersonContent({ params }: Props) {
 
       {coming ? (
         <>
-          <Callout tone="info" title={`${p.name} starts on ${sayDay(coming)}`}>Until then they can&apos;t sign in and have no access. On that day they get their starter apps automatically. You can invite them from then on.</Callout>
+          <Callout tone="info" title={`${p.name} starts on ${sayDay(coming)}`}>Until then they can&apos;t sign in and have no access. On that day they get their starter apps automatically. They can sign in with their work email from then on.</Callout>
           <section className="flex flex-col gap-3">
             <h2 className="font-heading">Change the plan</h2>
             <p className="m-0 text-small text-ink-2">A new first day, job or manager. Clear the first day to let them start now.</p>

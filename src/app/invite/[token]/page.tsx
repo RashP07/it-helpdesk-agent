@@ -1,8 +1,10 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import { io } from "next/cache";
+import Link from "next/link";
 import { Callout } from "@/components";
 import { REASONS, readInvite } from "@/lib/auth/accounts";
+import { TEXT_LINK } from "../../(app)/people";
 import { AuthPage, Problem, WaysIn } from "../../auth-parts";
 
 // The address holds the invite itself: don't send it to other sites or let search engines keep it.
@@ -25,12 +27,13 @@ async function Content({ params, searchParams }: Props) {
   if (!invite) {
     return (
       <AuthPage title="This link doesn't work" lead="Nothing is wrong with your account.">
-        <Callout tone="warning" title="Ask for a new link">{REASONS.bad_invite}</Callout>
+        <Callout tone="warning" title="Try your work email">{REASONS.bad_invite}</Callout>
+        <p className="m-0"><Link className={TEXT_LINK} href="/login">Go to sign in</Link></p>
       </AuthPage>
     );
   }
   return (
-    <AuthPage title={`Join ${invite.company}`} lead={<>Hi {invite.name.split(" ")[0]}. Sign in with <strong className="font-heading text-ink">{invite.email}</strong> to connect your account.</>}>
+    <AuthPage title={`Join ${invite.company}`} lead={<>Hi {invite.name.split(" ")[0]}. We&apos;ll send a code to <strong className="break-words font-heading text-ink">{invite.email}</strong> to check that it&apos;s you.</>}>
       <Problem error={(await searchParams).error} />
       <WaysIn intent={{ kind: "invite", token }} email={invite.email} />
     </AuthPage>

@@ -8,7 +8,7 @@ const eslintConfig = defineConfig([
   // The wall between companies: app code uses dbFor(user.org.id). Only sign-in and the HR key check run before we know the company, and the job runner lists them all.
   {
     files: ["src/**/*.{ts,tsx}"],
-    ignores: ["src/lib/db.ts", "src/lib/auth/accounts.ts", "src/lib/auth/actions.ts", "src/lib/auth/hr-key.ts", "src/lib/auth/load-user.ts", "src/lib/jobs/runner.ts", "src/app/login/page.tsx"],
+    ignores: ["src/lib/db.ts", "src/lib/auth/accounts.ts", "src/lib/auth/actions.ts", "src/lib/auth/codes.ts", "src/lib/auth/hr-key.ts", "src/lib/auth/load-user.ts", "src/lib/jobs/runner.ts", "src/app/login/page.tsx"],
     rules: {
       "no-restricted-imports": ["error", {
         paths: [{ name: "@/lib/db", importNames: ["allCompaniesDb"], message: "This reads every company. Use dbFor(user.org.id)." }],

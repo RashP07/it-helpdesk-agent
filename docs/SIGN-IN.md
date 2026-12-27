@@ -1,8 +1,10 @@
-# Connect Google and Microsoft sign-in
+# Google and Microsoft sign-in (optional)
+
+**You don't need this.** People sign in with their work email and a code. Use this page only if a customer asks for a Google or Microsoft button. For the live app, sign-in by email needs a mail service instead.
 
 You do these steps yourself, because the accounts and keys belong to you. Each takes about 10 minutes. Put the keys only in `.env`. Never send them to anyone or paste them in a chat.
 
-Until a key is filled in, its button says "not connected yet". In development you can use "Continue with a test account" instead.
+Until its keys are filled in, a button isn't shown.
 
 ## Google
 
@@ -46,6 +48,6 @@ Only work and school accounts can sign in with Microsoft, not personal ones.
 - Set `APP_URL` to its address, for example `https://help.example.com`. It must be `https`.
 - Add the same two redirect addresses again, starting with that address instead of `http://localhost:3000`.
 - Creating new companies is off unless you set `COMPANY_SIGNUP=on`. Every company can spend your AI money.
-- The demo people and test accounts can't be turned on there, whatever the settings say.
+- The demo people can't be turned on there, whatever the settings say.
 
 The menus on these sites change from time to time. If a name here doesn't match, look for the closest one.

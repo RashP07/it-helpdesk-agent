@@ -47,7 +47,7 @@ describe("7. someone comes back", () => {
     expect(plan.errors.join()).toMatch(/has left\. If it's the same person, open their page and choose Rejoin/);
   });
 
-  it("Rejoin uses the same record: old history, new job, new access, and no way in without a new invite", async () => {
+  it("Rejoin uses the same record: old history, new job, new access", async () => {
     const { p, boss } = await left();
     const r = await applyJoin(meera, back(p, { managerId: boss.id }));
     expect(r).toMatchObject({ ok: true });
@@ -70,7 +70,7 @@ describe("7. someone comes back", () => {
 
 describe("8. a name or email changes", () => {
   const edit = (e: CurrentUser, over: Partial<{ name: string; email: string; employeeNumber: string | null }>) => ({ employeeId: e.id, name: e.name, email: e.email, employeeNumber: null, ...over });
-  const connect = (e: CurrentUser) => db.account.create({ data: { employeeId: e.id, issuer: "local-test", subject: randomUUID(), email: e.email } });
+  const connect = (e: CurrentUser) => db.account.create({ data: { employeeId: e.id, issuer: "email", subject: randomUUID(), email: e.email } });
 
   it("a new name keeps the sign-in; a new email ends it and any old invite link", async () => {
     const p = await person();
@@ -79,7 +79,7 @@ describe("8. a name or email changes", () => {
     expect(await db.employee.findUnique({ where: { id: p.id }, include: { account: true } })).toMatchObject({ name: "Asha Rao", account: { employeeId: p.id } });
     const email = `${randomUUID()}@acme.test`;
     const r = await editPerson(meera, edit(p, { name: "Asha Rao", email: email.toUpperCase() }));
-    expect(r.message).toContain("needs a new invite");
+    expect(r.message).toContain("now signs in with the new email");
     expect(await db.employee.findUnique({ where: { id: p.id }, include: { account: true, invite: true } })).toMatchObject({ email, account: null, invite: null });
     expect((await auditOf("person_edit"))!.detail).toContain(`Email: ${p.email} → ${email}`);
   });
@@ -249,9 +249,9 @@ describe("10. nobody to approve", () => {
 describe("a very small company", () => {
   it("one admin and nobody else: the agent says what to do, and nothing waits for ever", async () => {
     const { createCompany } = await import("@/lib/auth/accounts");
-    vi.stubEnv("NODE_ENV", "development"); // test accounts only exist in development
+    vi.stubEnv("NODE_ENV", "development"); // emails are kept here only in development
     const email = `${randomUUID()}@tiny.test`;
-    const made = await createCompany({ issuer: "local-test", subject: email, email, emailVerified: true, name: "" }, { company: "Tiny", name: "Solo Admin", title: "Founder", office: "Pune" });
+    const made = await createCompany({ issuer: "email", subject: email, email, emailVerified: true, name: "" }, { company: "Tiny", name: "Solo Admin", title: "Founder", office: "Pune" });
     if ("error" in made) throw new Error(made.error);
     const solo = await load(made.session.employeeId!);
     const tiny = dbFor(solo.org.id);

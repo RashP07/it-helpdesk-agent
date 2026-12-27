@@ -24,7 +24,7 @@ async function Content() {
   const { counts, steps } = await companyOverview(user);
   const it = user.role === "IT_ADMIN";
   const tiles: { label: string; n: number; note?: string; href?: string }[] = [
-    { label: "People", n: counts.people, note: `${say(counts.connected)} can sign in`, href: "/people" },
+    { label: "People", n: counts.people, note: `${say(counts.connected)} have signed in`, href: "/people" },
     { label: "Devices", n: counts.devices, note: counts.free ? `${say(counts.free)} with nobody` : undefined, href: "/devices" },
     { label: "Open tickets", n: counts.tickets, note: counts.late ? `${say(counts.late)} late` : "None late", href: it ? "/tickets" : undefined },
     { label: "Waiting for approval", n: counts.waiting, note: "In the whole company" },

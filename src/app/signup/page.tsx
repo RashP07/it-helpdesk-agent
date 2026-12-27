@@ -11,7 +11,7 @@ type Props = { searchParams: Promise<{ error?: string }> };
 
 export default function SignUpPage({ searchParams }: Props) {
   return (
-    <AuthPage title="Create your company" lead="First sign in with the work account you'll use. Next you name your company, and you become its first admin.">
+    <AuthPage title="Create your company" lead="Start with your work email. We'll send you a code. Next you name your company, and you become its first admin.">
       <Suspense fallback={<p className="text-small text-ink-3">Loading…</p>}>
         <Content searchParams={searchParams} />
       </Suspense>

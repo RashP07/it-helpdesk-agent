@@ -41,7 +41,7 @@ export async function runDates(org: CurrentUser["org"], now = new Date()) {
   const starting = await db.employee.findMany({ where: { active: false, startsOn: { lte: latest } }, orderBy: { startsOn: "asc" }, take: AT_ONCE, select: { id: true, name: true, location: true, startsOn: true } });
   for (const e of starting) {
     if (e.startsOn! <= todayOf(e) && await one(e, `start-failed:${e.id}`, planStart, applyStart, "should have started")) {
-      await tellAdmins(db, `${e.name} started. They can't sign in until you invite them: open their page, or use Invite people.`, e.id);
+      await tellAdmins(db, `${e.name} started, and can now sign in with their work email. To tell them, use Invite people.`, e.id);
     }
   }
 

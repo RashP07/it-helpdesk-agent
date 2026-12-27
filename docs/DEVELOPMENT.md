@@ -44,11 +44,16 @@ Adding a table: give it `orgId`, relations that include it, and a row in `prisma
 
 ## Signing in
 
-- **Accounts:** people sign in with Google or Microsoft ([how to connect them](SIGN-IN.md)). `src/lib/auth/oidc.ts` proves which account it is; `accounts.ts` decides what that account may do. An account is matched by the provider's permanent id, never by email.
-- **Getting in:** only through an invite link, or by creating a company. A link works once, for 7 days, for one email, and only its hash is stored. An IT admin or company admin makes it on the person's page and sends it themselves, because the app can't send email yet.
+- **How:** type a work email, get a 6-digit code, type the code. No passwords. `src/lib/auth/codes.ts` proves the inbox is theirs; `accounts.ts` decides what that email may do.
+- **Codes** last 10 minutes, work once, stop after 5 tries, and only work in the browser that asked. Only keyed hashes are saved, for a day. At most 5 codes in 15 minutes and 30 a day for one email; a browser that signed in before has its own allowance, so a stranger can't lock someone out.
+- **Getting in:** a company's list of people decides. The first time, a person says yes to the company themselves, because anyone can type any email in their list. Someone at two companies chooses. An invite link only tells people where to go; it lets nobody in without a code.
+- **Staying in:** a working day, or 14 days if they tick the box. Admins always sign in every working day. The account and rights are checked on every request.
+- **`LoginCode`** is the one table without a company, because it's used before we know which. `dbFor()` refuses it.
+- **In development** no email is sent: the code is shown on the page. A built app never shows it, and without a mail service nobody can sign in there with a code.
+- **Google and Microsoft** still work, hidden until their keys are filled in ([how](SIGN-IN.md)). Those accounts are matched by the provider's permanent id, and need an invite link.
 - **Company admin:** a separate flag (`orgAdmin`), not a role. It opens Settings (apps and rules, departments, offices, admins). IT admins can't invite, change or offboard a company admin.
-- **Ending it:** resetting a sign-in or offboarding someone deletes their account link, which ends their open sessions on the next click.
-- **Demo people and test accounts** exist only in `pnpm dev`. A built app refuses them, and refuses sessions made with them.
+- **Ending it:** "Sign out everywhere", a changed email or offboarding deletes the person's account row, which ends their open sessions on the next click. After a changed email, the old address is told.
+- **Demo people** exist only in `pnpm dev`. A built app refuses them, and refuses sessions made with them.
 
 ## Setting up a company
 
@@ -127,7 +132,7 @@ Events: `employee.joined`, `employee.role_changed` / `employee.moved` (send only
 
 ## First days, last days and time zones
 
-A new joiner can have a **first day** in the future. Until then they can't sign in, have no apps and can't be chosen as a manager; IT already gets the laptop ticket. On the day they get their starter apps by themselves, and the admins hear that they can be invited now. A **last day** works the same way: the person works through that day and is offboarded after it. The admins get a week's notice. The person isn't told by the app.
+A new joiner can have a **first day** in the future. Until then they can't sign in, have no apps and can't be chosen as a manager; IT already gets the laptop ticket. On the day they get their starter apps by themselves, and the admins hear that they can sign in now. A **last day** works the same way: the person works through that day and is offboarded after it. The admins get a week's notice. The person isn't told by the app.
 
 In the database, someone who hasn't started has `active = false` and a `startsOn`. Someone who left has no `startsOn`. Which day it is depends on the time zone of the person's office, or the company's if the office has none (**Settings > Offices** and **Time zone**, UTC until it's set).
 

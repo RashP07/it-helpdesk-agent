@@ -18,8 +18,8 @@ vi.mock("next/navigation", () => ({ redirect: (to: string) => { throw new Redire
 vi.mock("next/cache", () => ({ io: async () => {}, revalidatePath: () => {} }));
 
 import { GET } from "@/app/api/auth/callback/[provider]/route";
-import { TEST_ISSUER, createInvite, readInvite, resetSignIn, userForSession } from "@/lib/auth/accounts";
-import { continueWith, continueWithTestAccount, signInAs, startCompany } from "@/lib/auth/actions";
+import { createInvite, readInvite, resetSignIn, userForSession } from "@/lib/auth/accounts";
+import { continueWith, signInAs, startCompany } from "@/lib/auth/actions";
 import { loadUser, type CurrentUser } from "@/lib/auth/load-user";
 import { runTool } from "@/lib/agent/run-tool";
 import { appUrl } from "@/lib/auth/app-url";
@@ -181,21 +181,17 @@ describe("a stranger", () => {
     expect(to).toMatch(/error=unverified/);
   });
 
-  it("can't use the demo page or a test account outside development", async () => {
-    const p = await invited();
+  it("can't use the demo page outside development", async () => {
     for (const mode of ["production", "test"]) {
       vi.stubEnv("NODE_ENV", mode);
       vi.stubEnv("DEMO_SIGN_IN", "on");
       expect(await goes(signInAs(form({ employeeId: meera.id })))).toBe("/login?error=not_connected");
-      expect(await goes(continueWithTestAccount(form({ kind: "invite", token: p.token, email: p.email })))).toMatch(/error=not_connected/);
     }
     expect(await signedInAs()).toBeNull();
     // Sessions made in development don't work in a live app that shares the same secret and database.
     expect(await userForSession({ employeeId: meera.id })).toBeNull();
-    const noraTest = await allCompaniesDb.account.findFirstOrThrow({ where: { issuer: TEST_ISSUER, employeeId: nora.id } });
-    expect(await userForSession({ employeeId: nora.id, accountId: noraTest.id })).toBeNull();
     vi.stubEnv("NODE_ENV", "development");
-    expect((await userForSession({ employeeId: nora.id, accountId: noraTest.id }))?.id).toBe(nora.id);
+    expect((await userForSession({ employeeId: meera.id }))?.id).toBe(meera.id);
   });
 });
 

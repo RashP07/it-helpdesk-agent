@@ -17,8 +17,8 @@ export const STEPS = [
   { id: "articles", title: "Write your first help article", why: "The agent answers how-to questions only from your own articles.", href: "/articles/new" },
   { id: "backup", title: "Choose a backup approver", why: "Decides requests from people without a manager, such as you.", href: "/settings", adminOnly: true },
   { id: "holidays", title: "Check your working hours and add your holidays", why: "Tickets have time limits that only count your working hours. Without your holidays, IT looks late after every one.", href: "/settings", adminOnly: true },
-  { id: "admin", title: "Add a second company admin", why: "If one of you is away or loses their account, the company isn't locked out.", href: "/settings", adminOnly: true },
-  { id: "invite", title: "Invite your first 5 people", why: "Start small, with one team. You can invite a department at once.", href: "/people/invite" },
+  { id: "admin", title: "Add a second company admin", why: "If one of you is away or can't open their email, the company isn't locked out.", href: "/settings", adminOnly: true },
+  { id: "invite", title: "Get your first 5 people signed in", why: "Everyone on your list can sign in with their work email; an invite tells them. Start with one team. You can invite a department at once.", href: "/people/invite" },
 ] as const satisfies readonly Step[];
 export type StepId = (typeof STEPS)[number]["id"];
 export const STEP_IDS = STEPS.map((s) => s.id) as [StepId, ...StepId[]];

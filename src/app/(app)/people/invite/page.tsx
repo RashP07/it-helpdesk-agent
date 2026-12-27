@@ -25,7 +25,7 @@ async function Content() {
   return (
     <>
       <p className="m-0 text-ink-2">
-        {say(canSignIn)} of {say(people)} people can sign in.{invited > 0 && ` ${say(invited)} more ${invited === 1 ? "has" : "have"} a link they haven't used yet.`}
+        {say(canSignIn)} of {say(people)} people have signed in.{invited > 0 && ` ${say(invited)} more ${invited === 1 ? "has" : "have"} a link they haven't used yet.`}
       </p>
       {emailOn() ? (
         <>
@@ -34,11 +34,11 @@ async function Content() {
             {user.orgAdmin ? <>Read them under <Link className={TEXT_LINK} href="/settings/emails">Settings, Emails</Link>.</> : "A company admin can read them in Settings."}
           </Callout>
           <InviteForm choices={choices} />
-          <p className="m-0 text-small text-ink-2">Everyone gets their own link by email. It works once, for 7 days, and only with their own email address. Whoever doesn&apos;t use it is reminded twice. People who can already sign in, or still have a working link, are left out.</p>
+          <p className="m-0 text-small text-ink-2">Everyone gets an email that explains the help desk, with a link. They sign in with their work email and a code, so nobody can use someone else&apos;s link. Whoever hasn&apos;t come in is reminded twice. People who have signed in already, or still have a working link, are left out.</p>
         </>
       ) : (
         <Callout tone="warning" title="Emails can't be sent yet">
-          Until a mail service is connected, open someone&apos;s page under <Link className={TEXT_LINK} href="/people">People</Link>, make their link there, and send it to them yourself.
+          Until a mail service is connected, the app can&apos;t send invites or sign-in codes, so new people can&apos;t get in.
         </Callout>
       )}
     </>

@@ -15,7 +15,7 @@ type Props = { searchParams: Promise<{ error?: string }> };
 export default function LoginPage({ searchParams }: Props) {
   return (
     <>
-      <AuthPage title="Sign in" lead="Use your work account. It takes you straight to your own company.">
+      <AuthPage title="Sign in" lead="Type your work email and we'll send you a code. There's no password to remember.">
         <Suspense fallback={<p className="text-small text-ink-3">Loading…</p>}>
           <SignIn searchParams={searchParams} />
         </Suspense>
@@ -36,7 +36,7 @@ async function SignIn({ searchParams }: Props) {
       <WaysIn intent={{ kind: "login" }} />
       <p className="m-0 text-small text-ink-2">
         {signUpOpen() && <>New here? <Link className={TEXT_LINK} href="/signup">Create your company</Link>. </>}
-        Joining a company that already uses this? Open the invite link from your admin.
+        Your company already uses this? Just sign in with your work email.
       </p>
     </>
   );

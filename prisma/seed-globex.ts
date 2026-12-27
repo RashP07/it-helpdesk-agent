@@ -79,9 +79,9 @@ export async function seedGlobex() {
   await db.employee.createMany({ data: PEOPLE.map((p) => ({ ...p, managerId: null, email: email(p.name), location: "LONDON" })) });
   for (const p of PEOPLE) if (p.managerId) await db.employee.update({ where: { id: p.id }, data: { managerId: p.managerId } });
 
-  // Nora runs Globex's account. She signs in with a test account; Sam has an invite nobody can use (its link was never kept).
+  // Nora runs Globex's account. She signs in with her work email; Sam has an invite nobody can use (its link was never kept).
   await db.employee.update({ where: { id: "glx_001" }, data: { orgAdmin: true } });
-  await db.account.create({ data: { employeeId: "glx_001", issuer: "local-test", subject: "nora.olsen@globex.test", email: "nora.olsen@globex.test" } });
+  await db.account.create({ data: { employeeId: "glx_001", issuer: "email", subject: "glx_001", email: "nora.olsen@globex.test" } });
   await db.invite.create({ data: { employeeId: "glx_002", tokenHash: "seeded-no-link", createdById: "glx_001", expiresAt: day("2027-12-31") } });
 
   // An HR connection nobody can use (its key was never kept), and one event it sent.

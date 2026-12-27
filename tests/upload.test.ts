@@ -21,9 +21,9 @@ const load = async (id: string) => (await loadUser({ id }))!;
 const at = (name: string) => `${name}@new.test`;
 
 beforeEach(async () => {
-  vi.stubEnv("NODE_ENV", "development"); // test accounts only exist in development
+  vi.stubEnv("NODE_ENV", "development"); // emails are kept here only in development
   const email = `${randomUUID()}@new.test`;
-  const made = await createCompany({ issuer: "local-test", subject: email, email, emailVerified: true, name: "" }, { company: "New Co", name: "Boss One", title: "IT Head", office: "Pune" });
+  const made = await createCompany({ issuer: "email", subject: email, email, emailVerified: true, name: "" }, { company: "New Co", name: "Boss One", title: "IT Head", office: "Pune" });
   vi.unstubAllEnvs();
   if ("error" in made) throw new Error(made.error);
   boss = await load(made.session.employeeId!);
@@ -72,12 +72,12 @@ describe("uploading employees", () => {
   it("someone who married is the same person, found by employee number; their old sign-in ends", async () => {
     await people(THREE);
     const old = await who("dev");
-    await db.account.create({ data: { employeeId: old.id, issuer: "local-test", subject: randomUUID(), email: old.email } });
+    await db.account.create({ data: { employeeId: old.id, issuer: "email", subject: randomUUID(), email: old.email } });
     // The same number with both a new name and a new email could be anyone, so that waits for a person.
     const both = await people(`2,Dev Shah,${at("dev.shah")},Engineer,Engineering,,Pune`);
     expect(both.plan.fixes[0].problem).toMatch(/both different/);
     const { plan } = await people(`2,Dev Mehta,${at("dev.shah")},Engineer,Engineering,,Pune`);
-    expect(plan.updates[0].said.join()).toContain("needs a new invite");
+    expect(plan.updates[0].said.join()).toContain("now signs in with this email");
     expect(await db.employee.findUnique({ where: { id: old.id }, include: { account: true } })).toMatchObject({ email: at("dev.shah"), account: null });
     expect(await db.employee.count()).toBe(4);
   });
@@ -178,7 +178,7 @@ describe("uploading employees", () => {
     expect(await db.employee.findUnique({ where: { id: boss.id } })).toMatchObject({ name: "Boss One", managerId: null });
     expect(await who("adm")).toMatchObject({ role: "EMPLOYEE", orgAdmin: false });
     // Taking over a connected account by changing its email.
-    await db.account.create({ data: { employeeId: (await who("dev")).id, issuer: "local-test", subject: randomUUID(), email: at("dev") } });
+    await db.account.create({ data: { employeeId: (await who("dev")).id, issuer: "email", subject: randomUUID(), email: at("dev") } });
     const steal = await people(`2,Dev Mehta,${at("mine")},Engineer,Engineering,,Pune`, {}, it);
     expect(steal.plan.fixes[0].problem).toMatch(/Only a company admin/);
     expect((await who("dev")).email).toBe(at("dev"));

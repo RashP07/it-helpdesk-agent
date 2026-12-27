@@ -3,6 +3,7 @@
 
 import type { CurrentUser } from "@/lib/auth/load-user";
 import { change, refuse, type Result } from "@/lib/change";
+import { emailChanged, writeEmails } from "@/lib/email";
 import type { Risk } from "@/lib/domain";
 import type { OrgTx } from "@/lib/db";
 import { canOpenPage } from "@/lib/permissions";
@@ -12,7 +13,7 @@ import { EMAIL, label } from "@/lib/text";
 const peopleAdmin = (actor: CurrentUser) => (canOpenPage(actor, "people") ? null : "Only IT admins and company admins can change people's records.");
 
 /**
- * Whether this admin may change that person's email. The invite goes to the email, so whoever changes it can
+ * Whether this admin may change that person's email. Sign-in codes go to that email, so whoever changes it can
  * decide who gets in as that person. That's why it's as strict as resetting a sign-in.
  */
 export function emailChangeProblem(actor: Pick<CurrentUser, "id" | "orgAdmin">, e: { id: string; name: string; orgAdmin: boolean; account: unknown }) {
@@ -22,7 +23,7 @@ export function emailChangeProblem(actor: Pick<CurrentUser, "id" | "orgAdmin">, 
   return null;
 }
 
-/** A new email ends the old sign-in: they need a new invite. */
+/** A new email ends the old sign-in and its open sessions. They come back in with a code sent to the new one. */
 export async function endSignIn(tx: OrgTx, employeeId: string) {
   const { count } = await tx.account.deleteMany({ where: { employeeId } });
   await tx.invite.deleteMany({ where: { employeeId } });
@@ -52,7 +53,10 @@ export const editPerson = (actor: CurrentUser, input: EditInput): Promise<Result
     }
     if (!done.length) refuse("Nothing changed.");
     await tx.employee.update({ where: { id: e.id }, data: { name, email, employeeNumber } });
-    if (email !== e.email && (await endSignIn(tx, e.id))) done.push("signed out, needs a new invite");
+    if (email !== e.email && (await endSignIn(tx, e.id))) {
+      await writeEmails(tx, [emailChanged(actor.org.name, e, actor.name)]);
+      done.push("signed out, now signs in with the new email");
+    }
     return `${done.join("; ")}.`;
   });
 

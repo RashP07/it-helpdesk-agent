@@ -220,7 +220,7 @@ export async function planJoin(c: OrgTx, actor: Actor, input: JoinInput): Promis
   const id = back?.id ?? randomUUID();
   const data = { name, email, title, role: input.role, location: input.location, departmentId: input.departmentId, managerId: input.managerId, endsOn };
   ops.push(back ? { t: "update", id, data: { ...data, active: true, startsOn: null } } : { t: "create", data: { id, ...data } });
-  if (returning) changes.push("Bring them back with their old history. Nobody can sign in as them until you send a new invite");
+  if (returning) changes.push("Bring them back with their old history. They sign in with the email above");
   changes.push(`${returning ? "Rejoin" : planned ? "Start" : "Create"} ${name} (${title}, ${dept!.name}, ${ROLE_LABEL[input.role]}), reporting to ${await nameOf(c, input.managerId)}`);
 
   if (endsOn) changes.push(`Stop their access after their last day, ${sayDay(endsOn)}`);

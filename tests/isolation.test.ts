@@ -34,7 +34,8 @@ let nora: CurrentUser, elena: CurrentUser, globexPriya: CurrentUser; // Globex: 
 
 /** Every model in the schema, so a table added later is tested without anyone remembering to. */
 const MODELS = [...readFileSync("prisma/schema.prisma", "utf8").matchAll(/^model (\w+) \{([\s\S]*?)^\}/gm)].map((m) => ({ name: m[1], body: m[2] }));
-const OWNED = MODELS.filter((m) => m.name !== "Organization");
+// Sign-in codes come before any company is known. A test below checks that no company can reach them.
+const OWNED = MODELS.filter((m) => m.name !== "Organization" && m.name !== "LoginCode");
 
 type AnyRow = Record<string, unknown>;
 type AnyTable = Record<string, (args?: unknown) => Promise<unknown>>;

@@ -11,6 +11,7 @@ import type { CurrentUser } from "@/lib/auth/load-user";
 import { change, refuse, type Result } from "@/lib/change";
 import { dbFor, type OrgTx } from "@/lib/db";
 import { accessInDepartment, followManager, run, withAccess } from "@/lib/jml";
+import { emailChanged, writeEmails } from "@/lib/email";
 import { emailChangeProblem, endSignIn } from "@/lib/people";
 import { canOpenPage } from "@/lib/permissions";
 import { newId } from "@/lib/settings";
@@ -132,7 +133,7 @@ export async function planPeople(c: OrgTx, actor: CurrentUser, { rows, mapping, 
     if (email !== person.email) {
       const why = emailChangeProblem(actor, person);
       if (why) wrong(why);
-      else set("email", email, "Email", person.email, `${email}${person.account ? " (signed out, needs a new invite)" : ""}`);
+      else set("email", email, "Email", person.email, `${email}${person.account ? " (signed out, now signs in with this email)" : ""}`);
     }
     if (said.length && person.id === actor.id) { untouched++; }
     else if (said.length && person.orgAdmin && !actor.orgAdmin) wrong(`${person.name} is a company admin. Only another company admin can change their record.`);
@@ -274,12 +275,14 @@ export const applyPeople = (actor: CurrentUser, input: Input, fingerprint: strin
       });
     }
 
+    const newEmails: { id: string; name: string; email: string }[] = [];
     for (const { person, data } of p.updates) {
       const { number, departmentId, location, ...rest } = data;
-      if (data.email) await endSignIn(tx, person.id);
+      if (data.email && (await endSignIn(tx, person.id))) newEmails.push({ id: person.id, name: person.name, email: person.email });
       const next = { ...rest, ...(number && { employeeNumber: number }), ...(departmentId && { departmentId: real("DEPARTMENT", departmentId) }), ...(location && { location: real("OFFICE", location) }) };
       if (Object.keys(next).length) await tx.employee.update({ where: { id: person.id }, data: next });
     }
+    await writeEmails(tx, newEmails.map((m) => emailChanged(actor.org.name, m, actor.name)));
     // One update per manager, not per person.
     const teams = new Map<string, string[]>();
     for (const [id, managerId] of managerOf) teams.set(managerId, [...(teams.get(managerId) ?? []), idOf(id)]);

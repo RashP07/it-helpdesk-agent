@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createInvite, readInvite, resetSignIn, signInWith, TEST_ISSUER } from "@/lib/auth/accounts";
+import { createInvite, readInvite, resetSignIn, signInWith, EMAIL_ISSUER } from "@/lib/auth/accounts";
 import { loadUser, type CurrentUser } from "@/lib/auth/load-user";
 import { addDays, isoDay, localTime, readDay } from "@/lib/days";
 import { DEFAULT_HOURS, makeHours, workingDaysBetween } from "@/lib/work-time";
@@ -105,7 +105,7 @@ describe("a first day in the future", () => {
     expect(p.roleHistory).toMatchObject([{ event: "JOINED", source: "SCHEDULE", changedById: null }]);
     expect(await db.ticket.count()).toBe(1);
     expect((await notes(id)).length).toBe(1);
-    expect((await notes(admin.id)).filter((t) => /Asha Rao started\. They can't sign in until you invite them/.test(t))).toHaveLength(1);
+    expect((await notes(admin.id)).filter((t) => /Asha Rao started, and can now sign in/.test(t))).toHaveLength(1);
     expect(await db.auditLog.findMany({ where: { action: "jml_join:schedule" } })).toMatchObject([{ outcome: "SUCCESS", actorId: id }]);
   });
 
@@ -192,7 +192,7 @@ describe("a last day", () => {
   it("they work through that day, then lose everything by themselves, and nobody told them early", async () => {
     const p = await person({ managerId: boss.id });
     await db.grant.create({ data: { employeeId: p.id, appId: "slack", source: "SEED" } });
-    await db.account.create({ data: { employeeId: p.id, issuer: TEST_ISSUER, subject: p.id, email: p.email } });
+    await db.account.create({ data: { employeeId: p.id, issuer: EMAIL_ISSUER, subject: p.id, email: p.email } });
     expect((await applyLastDay(admin, { employeeId: p.id, endsOn: inDays(3) })).ok).toBe(true);
     expect(await notes(p.id)).toEqual([]);
     await setDates(p.id, { endsOn: ago(0) });
@@ -202,7 +202,7 @@ describe("a last day", () => {
     await setDates(p.id, { endsOn: ago(1) });
     await runDates(org);
     expect(await get(p.id)).toMatchObject({ active: false, endsOn: null, grants: [], roleHistory: [{ event: "LEFT", source: "SCHEDULE" }] });
-    expect(await signInWith({ issuer: TEST_ISSUER, subject: p.id, email: p.email, emailVerified: true, name: p.name })).toBeNull();
+    expect(await signInWith({ issuer: EMAIL_ISSUER, subject: p.id, email: p.email, emailVerified: true, name: p.name })).toBeNull();
     expect(await db.auditLog.count({ where: { action: "jml_leave:schedule", outcome: "SUCCESS" } })).toBe(1);
   });
 
@@ -432,7 +432,7 @@ describe("inviting many people", () => {
     await deliverEmails(org, start, box().send);
     await resetSignIn(admin, reset.id);
     await createInvite(admin, byHand.id);
-    await db.account.create({ data: { employeeId: joined.id, issuer: TEST_ISSUER, subject: joined.id, email: joined.email } });
+    await db.account.create({ data: { employeeId: joined.id, issuer: EMAIL_ISSUER, subject: joined.id, email: joined.email } });
     await remindInvited(org, addDays(start, 4));
     expect(await db.email.count({ where: { kind: "INVITE_REMINDER" } })).toBe(0);
   });

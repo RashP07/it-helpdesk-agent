@@ -1,7 +1,7 @@
 // Which ways in are open. Both default to the safe answer in a live app.
 
 /**
- * Demo sign-in (pick a person) and test accounts (type any email). Only ever on in `next dev`.
+ * Demo sign-in (pick a person), and sign-in codes shown on the page instead of emailed. Only ever on in `next dev`.
  * A built app has NODE_ENV "production", so no setting can turn this on there.
  * Set DEMO_SIGN_IN=off to hide it in development too.
  */

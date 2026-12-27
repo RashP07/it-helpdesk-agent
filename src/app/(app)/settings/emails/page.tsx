@@ -48,9 +48,9 @@ async function Content({ searchParams }: Props) {
                     <CollapsibleTrigger meta={<Badge tone={s.tone}>{s.text}</Badge>}>{e.employee.name}: {e.subject}</CollapsibleTrigger>
                     <CollapsiblePanel>
                     <div className="flex flex-col gap-2 text-small">
-                      <p className="m-0 text-ink-3">To {e.employee.name}, {e.sentTo ?? e.employee.email} · {e.createdAt.toISOString().slice(0, 16).replace("T", " ")} UTC</p>
+                      <p className="m-0 text-ink-3">To {e.employee.name}, {e.sentTo ?? e.sendTo ?? e.employee.email} · {e.createdAt.toISOString().slice(0, 16).replace("T", " ")} UTC</p>
                       {e.problem && <p className="m-0 text-ink-2">{e.problem}</p>}
-                      <p className="m-0 whitespace-pre-wrap break-words">{e.body.replaceAll("{{link}}", "(their own link, never kept here)")}</p>
+                      <p className="m-0 whitespace-pre-wrap break-words">{e.body.replaceAll("{{link}}", "(their own link, never kept here)").replaceAll("{{sign-in}}", "(the sign-in page)")}</p>
                     </div>
                     </CollapsiblePanel>
                   </Collapsible>

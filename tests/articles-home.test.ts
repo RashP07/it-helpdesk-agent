@@ -25,7 +25,7 @@ import { companyOverview, skipStep } from "@/lib/setup";
 let boss: CurrentUser;
 let db: ReturnType<typeof dbFor>;
 const load = async (id: string) => (await loadUser({ id }))!;
-const account = (email: string, issuer = "local-test") => ({ issuer, subject: email, email, emailVerified: true, name: "" });
+const account = (email: string, issuer = "email") => ({ issuer, subject: email, email, emailVerified: true, name: "" });
 async function company(email: string) {
   vi.stubEnv("NODE_ENV", "development");
   const made = await createCompany(account(email), { company: "New Co", name: "Boss One", title: "IT Head", office: "Pune" });
@@ -126,7 +126,8 @@ describe("a colleague already made the company", () => {
     expect(await colleagueIsHere(account(`b@${domain}`))).toBe(true);
     expect(await colleagueIsHere(account(`b@sub.${domain}`))).toBe(false);
     expect(await colleagueIsHere({ ...account(`b@${domain}`), emailVerified: false })).toBe(false);
-    expect(await colleagueIsHere(account(`b@${domain}`, "https://accounts.google.com"))).toBe(false);
+    // However each of them proved the email: it's the same company.
+    expect(await colleagueIsHere(account(`b@${domain}`, "https://accounts.google.com"))).toBe(true);
     const tenant = (id: string) => `https://login.microsoftonline.com/${id}/v2.0`;
     const mine = randomUUID();
     await db.account.create({ data: { employeeId: (await person()).id, issuer: tenant(mine), subject: "1", email: "x@y.test" } });

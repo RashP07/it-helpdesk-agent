@@ -11,7 +11,7 @@ import { canOpenPage } from "@/lib/permissions";
 const perDay = () => Number(process.env.INVITES_PER_DAY) || 1000;
 const inDepartment = (departmentId: string | null) => (departmentId ? { departmentId } : {});
 
-/** Works here, can't sign in yet, and isn't holding a link that still works. */
+/** Works here, hasn't signed in yet, and isn't holding a link that still works. */
 async function toInvite(c: OrgTx, actor: Pick<CurrentUser, "orgAdmin">, departmentId: string | null, now = new Date()) {
   const [people, onTheWay] = await Promise.all([
     everyRow((p) => c.employee.findMany({
@@ -46,7 +46,7 @@ export const inviteMany = (actor: CurrentUser, input: { departmentId: string | n
     if (!emailOn()) refuse("Emails can't be sent yet. Until a mail service is connected, make a link on each person's page.");
     const dept = input.departmentId ? ((await tx.department.findFirst({ where: { id: input.departmentId } })) ?? refuse("That department doesn't exist.")) : null;
     const people = await toInvite(tx, actor, input.departmentId);
-    if (!people.length) refuse("Everyone there can already sign in, or has a link that still works.");
+    if (!people.length) refuse("Everyone there has already signed in, or has a link that still works.");
     const today = await tx.email.count({ where: { kind: "INVITE", createdAt: { gt: new Date(Date.now() - DAY_MS) } } });
     const room = Math.max(0, perDay() - today);
     if (!room) refuse(`You can invite ${perDay()} people a day. Invite the rest tomorrow.`);

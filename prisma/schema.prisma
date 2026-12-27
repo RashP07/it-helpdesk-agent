@@ -186,9 +186,28 @@ model Employee {
   @@index([orgId, departmentId])
   @@index([orgId, managerId])
   @@index([orgId, active, name])
+  @@index([email])
 }
 
 // ---------------------------------------------------------------- Sign-in
+
+/// A 6-digit sign-in code, see src/lib/auth/codes.ts. The only table without a company: it's used before we
+/// know which one. So it holds nothing readable: only keyed hashes, kept for a day to count them.
+model LoginCode {
+  id          String    @id @default(cuid())
+  emailHash   String
+  codeHash    String
+  networkHash String?
+  // Asked for in a browser that signed in with this email before.
+  known       Boolean   @default(false)
+  tries       Int       @default(0)
+  usedAt      DateTime?
+  createdAt   DateTime  @default(now())
+  expiresAt   DateTime
+
+  @@index([emailHash, createdAt])
+  @@index([createdAt])
+}
 
 /// The Google or Microsoft account a person signs in with. Matched by the provider's permanent id
 /// (issuer + subject), never by email: an email can be changed or given to someone else.
@@ -622,8 +641,10 @@ model Email {
   orgId      String       @default("")
   org        Organization @relation(fields: [orgId], references: [id])
   id         String       @id @default(cuid())
-  employeeId String // sent to the address on their record at that moment
-  kind       String // INVITE | INVITE_REMINDER | WAITING_REQUESTS | LAST_DAY | TICKET_TIMES
+  employeeId String // sent to the address on their record at that moment, unless sendTo is set
+  kind       String // INVITE | INVITE_REMINDER | WAITING_REQUESTS | LAST_DAY | TICKET_TIMES | EMAIL_CHANGED
+  // Only when it must go to another address than the one on their record: their old one, after a change.
+  sendTo     String?
   subject    String
   body       String // plain text; {{link}} stands for the invite link
   // WAITING | SENDING | SENT | TEST (development: kept here, not sent) | FAILED | DROPPED (no longer needed)

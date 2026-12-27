@@ -6,7 +6,9 @@
 // There's no mail service yet. In development the emails are kept on Settings > Emails so you can read them
 // (status TEST). A live app without a service writes none, or months of old ones would go out on the first day.
 //
-// An invite's link is a key to someone's account. It's made while sending and never saved with the email.
+// Sign-in codes don't come through here: they go out at once and are never saved (auth/codes.ts).
+//
+// An invite's link says who works where. It's made while sending and never saved with the email.
 
 import type { CurrentUser } from "@/lib/auth/load-user";
 import { appUrl } from "@/lib/auth/app-url";
@@ -16,7 +18,7 @@ import { DAY_MS } from "@/lib/days";
 import { dbFor, type OrgTx } from "@/lib/db";
 import { label } from "@/lib/text";
 
-export type EmailKind = "INVITE" | "INVITE_REMINDER" | "WAITING_REQUESTS" | "LAST_DAY" | "TICKET_TIMES";
+export type EmailKind = "INVITE" | "INVITE_REMINDER" | "WAITING_REQUESTS" | "LAST_DAY" | "TICKET_TIMES" | "EMAIL_CHANGED";
 /** Sends one email, or throws. Says whether it really went out, or was only kept here for testing. */
 export type Sender = (mail: { to: string; subject: string; text: string }) => Promise<"SENT" | "TEST">;
 
@@ -26,9 +28,10 @@ export const mailSender = (): Sender | null => (demoSignInOn() ? keepHere : null
 export const emailOn = () => mailSender() !== null;
 
 export const LINK = "{{link}}";
+const SIGN_IN = "{{sign-in}}";
 const isInvite = (kind: string) => kind === "INVITE" || kind === "INVITE_REMINDER";
 
-type NewEmail = { employeeId: string; kind: EmailKind; subject: string; body: string; askedById?: string };
+type NewEmail = { employeeId: string; kind: EmailKind; subject: string; body: string; askedById?: string; sendTo?: string };
 const row = (e: NewEmail) => ({ ...e, subject: label(e.subject, 150), body: e.body.slice(0, 10_000) });
 
 /** Saves emails to be sent. Does nothing while there's no way to send them. */
@@ -50,11 +53,23 @@ export function inviteEmail(company: string, person: { name: string; email: stri
         ? `You haven't joined the ${company} IT help desk yet. Here is a new link; an earlier one no longer works.`
         : `${askedBy} set up an IT help desk for ${company}. You can ask it questions, ask for apps, and see how your requests are going.`,
       "", `Open this link to join: ${LINK}`, "",
-      `It works once, for 7 days, and only when you sign in with ${person.email}.`,
+      `The link works once, for 7 days. You then sign in with ${person.email} and a code we email you. There's no password.`,
+      `After that, or if the link has expired, sign in here: ${SIGN_IN}`,
       "If you didn't expect this email, you can ignore it.",
     ].join("\n"),
   };
 }
+
+/** To the old address of someone who signed in with it: a changed email decides who gets in as them. */
+export const emailChanged = (company: string, person: { id: string; name: string; email: string }, changedBy: string) => ({
+  employeeId: person.id, kind: "EMAIL_CHANGED" as const, sendTo: person.email,
+  subject: `Your email for the ${company} IT help desk was changed`,
+  body: [
+    greet(person.name), "",
+    `${changedBy} changed the email you use for the ${company} IT help desk. This address no longer signs you in.`, "",
+    "If you expected this, there's nothing to do. If not, tell your IT team today.",
+  ].join("\n"),
+});
 
 // ---------------------------------------------------------------- Sending
 
@@ -95,8 +110,10 @@ export async function deliverEmails(org: CurrentUser["org"], now = new Date(), s
         const link = `${appUrl(null)}/invite/${await db.$transaction((tx) => makeInvite(tx, to.id, e.askedById!, now))}`;
         text = text.replaceAll(LINK, () => link);
       }
-      const status = await send({ to: to.email, subject: e.subject, text });
-      await db.email.update({ where: { id: e.id }, data: { status, sentTo: to.email, sentAt: now, problem: null } });
+      text = text.replaceAll(SIGN_IN, () => `${appUrl(null)}/login`);
+      const address = e.sendTo ?? to.email;
+      const status = await send({ to: address, subject: e.subject, text });
+      await db.email.update({ where: { id: e.id }, data: { status, sentTo: address, sentAt: now, problem: null } });
     } catch (err) {
       console.error("[email]", err instanceof Error ? err.message : "couldn't send");
       const over = attempts >= MAX_TRIES;

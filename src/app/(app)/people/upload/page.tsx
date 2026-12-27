@@ -16,7 +16,7 @@ async function Content() {
   if (!allowed) return <NoAccess page="People" role={user.role} />;
   return (
     <>
-      <p className="m-0 text-ink-2">Export the list from your HR system and upload it, as often as you like. People are recognised by employee number or email, so nobody comes in twice. Nobody gets a ticket or a message, and nobody can sign in until you invite them.</p>
+      <p className="m-0 text-ink-2">Export the list from your HR system and upload it, as often as you like. People are recognised by employee number or email, so nobody comes in twice. Nobody gets a ticket or a message, but everyone on the list can sign in with their work email from then on. Invite them when you want them to know.</p>
       <UploadFlow kind="people" template="/templates/employees.csv" doneHref="/people" />
     </>
   );

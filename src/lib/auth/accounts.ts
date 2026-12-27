@@ -1,11 +1,15 @@
-// Who may come in, and as whom. Google, Microsoft or a local test account proves "this is account X".
-// This file decides what X may do:
+// Who may come in, and as whom. Two kinds of proof reach this file:
 //
-//   signInWith     X is already connected to someone → they're in
-//   acceptInvite   X opens an invite link            → X is connected to the invited person, once
-//   createCompany  X starts a new company            → X becomes its first company admin
+//   a code sent to a work email (codes.ts) proves "I can read this inbox":
+//     companiesOf     the companies that have this email on their list of people
+//     enterCompany    comes in as that person
+//   a Google or Microsoft account (oidc.ts), only if its keys are filled in:
+//     signInWith      already connected to someone → they're in
+//     acceptInvite    opens an invite link         → connected to the invited person, once
 //
-// Nobody gets in on an email alone: a matching email without an invite link is refused.
+//   createCompany     either one starts a new company and becomes its first company admin
+//
+// Typing an email proves nothing. Only a code that was sent there does.
 // Runs before we know the company, so it may look across companies. Everything it writes for an
 // existing company goes through dbFor().
 
@@ -13,7 +17,9 @@ import { randomUUID } from "node:crypto";
 import { writeAudit, writeAuditAlone, type AuditEntry } from "@/lib/audit";
 import { allCompaniesDb, dbFor, isUniqueClash, type OrgTx } from "@/lib/db";
 import { sayDay } from "@/lib/days";
+import { SESSION_TTL_SECONDS } from "./cookie";
 import { hashToken as hash, INVITE_DAYS, makeInvite } from "./invites";
+import { REASONS, type Reason } from "./reasons";
 import { loadUser, type CurrentUser } from "./load-user";
 import { demoSignInOn } from "./mode";
 
@@ -27,53 +33,76 @@ export type Identity = {
   name: string;
 };
 
-/** The "provider" of accounts made on the sign-in page in development. Worthless in a live app. */
-export const TEST_ISSUER = "local-test";
+/** Someone who signs in with codes sent to their work email. The account's subject is then their own employee id. */
+export const EMAIL_ISSUER = "email";
 const GOOGLE = "https://accounts.google.com";
 const MICROSOFT = "https://login.microsoftonline.com/";
 
-export type SessionData = { employeeId?: string; accountId?: string };
+export type SessionData = { employeeId?: string; accountId?: string; /** When they signed in, in milliseconds. */ at?: number };
 
-export const REASONS = {
-  no_account: "This account isn't connected to anyone yet. Open the invite link from your company's admin, or create a company.",
-  bad_invite: "This invite link has expired, was already used, or was replaced by a newer one. Ask your company's admin for a new link.",
-  wrong_email: "That account's email doesn't match the invite. Sign in with the email address the invite is for.",
-  unverified: "Google hasn't verified this account's email address. Verify it with Google, then try again.",
-  wrong_tenant: "That Microsoft account belongs to a different organisation from the rest of your company.",
-  account_taken: "That account is already connected to someone else. Use a different account.",
-  signup_closed: "Creating a new company is turned off here.",
-  sign_in_failed: "The sign-in didn't finish. Please try again.",
-  not_connected: "This way of signing in isn't set up yet.",
-  invalid: "That person can't be signed in.",
-} as const;
-export type Reason = keyof typeof REASONS;
+export { REASONS, type Reason };
 
 const clean = (email: string) => email.trim().toLowerCase();
-const usable = (i: Identity) => i.issuer !== TEST_ISSUER || demoSignInOn();
 
 const findAccount = (i: Identity) =>
   allCompaniesDb.account.findUnique({ where: { issuer_subject: { issuer: i.issuer, subject: i.subject } }, include: { employee: { select: { active: true } } } });
 
 /** The session for a returning account, or null if nobody is connected to it. */
 export async function signInWith(identity: Identity): Promise<SessionData | null> {
-  if (!usable(identity)) return null;
   const account = await findAccount(identity);
   return account?.employee.active ? { employeeId: account.employeeId, accountId: account.id } : null;
+}
+
+// ---------------------------------------------------------------- With a work email
+
+export type Membership = { employeeId: string; company: string; /** Has signed in there before. */ joined: boolean };
+
+/** Every company that has this email on its list of people. Call it only with an email someone proved is theirs. */
+export async function companiesOf(email: string): Promise<Membership[]> {
+  const people = await allCompaniesDb.employee.findMany({
+    where: { email: clean(email), active: true }, orderBy: [{ org: { name: "asc" } }, { id: "asc" }], take: 50,
+    select: { id: true, org: { select: { name: true } }, account: { select: { id: true } } },
+  });
+  return people.map((p) => ({ employeeId: p.id, company: p.org.name, joined: !!p.account }));
+}
+
+/** Comes in as one of those people. Everything is checked again here: the id may come from a form. */
+export async function enterCompany(email: string, employeeId: string): Promise<{ session: SessionData } | { error: Reason }> {
+  const found = await allCompaniesDb.employee.findUnique({ where: { id: employeeId }, select: { orgId: true } });
+  if (!found) return { error: "not_on_list" };
+  const db = dbFor(found.orgId);
+  const enter = () => db.$transaction(async (tx) => {
+    const e = await tx.employee.findUnique({ where: { id: employeeId }, include: { account: true } });
+    if (!e?.active || e.email !== clean(email)) return { error: "not_on_list" as const };
+    if (e.account) return { session: { employeeId, accountId: e.account.id } };
+    const account = await tx.account.create({ data: { employeeId, issuer: EMAIL_ISSUER, subject: employeeId, email: e.email } });
+    await tx.invite.deleteMany({ where: { employeeId } }); // they're in, so the link has done its work
+    await writeAudit(tx, found.orgId, { actorId: employeeId, action: "first_sign_in", input: {}, outcome: "SUCCESS", detail: `${e.name} signed in for the first time, with ${e.email}` });
+    return { session: { employeeId, accountId: account.id } };
+  });
+  try {
+    return await enter();
+  } catch (err) {
+    if (isUniqueClash(err)) return enter(); // two windows at once: the other one just made the account
+    throw err;
+  }
 }
 
 /**
  * The person behind a session cookie, checked on every request. Resetting someone's sign-in deletes
  * their account row, which ends their open sessions too. A session without an account came from the
- * demo page, and counts only where the demo page exists.
+ * demo page, and counts only where the demo page exists. Admins sign in again after a working day, however
+ * long their cookie lasts: also someone who became an admin since.
  */
 export async function userForSession(s: SessionData): Promise<CurrentUser | null> {
   if (!s.employeeId) return null;
   if (s.accountId) {
     const account = await allCompaniesDb.account.findUnique({ where: { id: s.accountId } });
     if (!account || account.employeeId !== s.employeeId) return null;
-    if (account.issuer === TEST_ISSUER && !demoSignInOn()) return null;
   } else if (!demoSignInOn()) return null;
-  return loadUser({ id: s.employeeId });
+  const user = await loadUser({ id: s.employeeId });
+  const admin = user && (user.orgAdmin || user.role === "IT_ADMIN");
+  return admin && s.at && Date.now() - s.at > SESSION_TTL_SECONDS * 1000 ? null : user;
 }
 
 // ---------------------------------------------------------------- Invites
@@ -115,14 +144,13 @@ async function openInvite(token: string) {
 /** What the invite page shows. Null for a wrong, used or expired link: they all look the same. */
 export async function readInvite(token: string) {
   const invite = await openInvite(token);
-  return invite && { company: invite.org.name, name: invite.employee.name, email: invite.employee.email };
+  return invite && { employeeId: invite.employeeId, company: invite.org.name, name: invite.employee.name, email: invite.employee.email };
 }
 
 /** Connects the account to the invited person. The link and the email must both fit. */
 export async function acceptInvite(token: string, identity: Identity): Promise<{ session: SessionData } | { error: Reason }> {
   const invite = await openInvite(token);
   if (!invite) return { error: "bad_invite" };
-  if (!usable(identity)) return { error: "not_connected" };
   if (identity.issuer === GOOGLE && !identity.emailVerified) return { error: "unverified" };
   if (clean(identity.email) !== clean(invite.employee.email)) return { error: "wrong_email" };
 
@@ -147,7 +175,7 @@ export async function acceptInvite(token: string, identity: Identity): Promise<{
   }
 }
 
-/** Disconnects someone's account and signs them out, so they can be invited again (lost or changed account). */
+/** Signs someone out everywhere (a lost or stolen laptop). They come back with a code; to keep someone out, change their email or offboard them. */
 export async function resetSignIn(actor: CurrentUser, employeeId: string): Promise<Result> {
   const db = dbFor(actor.org.id);
   const e = await db.employee.findUnique({ where: { id: employeeId } });
@@ -155,7 +183,7 @@ export async function resetSignIn(actor: CurrentUser, employeeId: string): Promi
     : !e ? "This person isn't in your company."
     : e.id === actor.id ? "You can't reset your own sign-in: you'd lock yourself out. Ask another company admin."
     : null;
-  const result = refusal ? { ok: false, message: refusal } : { ok: true, message: `${e!.name} was signed out and needs a new invite link.` };
+  const result = refusal ? { ok: false, message: refusal } : { ok: true, message: `${e!.name} was signed out everywhere. To come back they need a new code, sent to ${e!.email}.` };
   await db.$transaction(async (tx) => {
     if (!refusal) {
       await tx.account.deleteMany({ where: { employeeId } });
@@ -183,26 +211,26 @@ const PUBLIC_MAIL = new Set(["gmail.com", "googlemail.com", "outlook.com", "hotm
 const PERSONAL_TENANT = "9188040d-6c67-4c5b-b112-36a304b66dad";
 
 /**
- * Has a colleague already set up their company here? Only yes or no: never which company or who. Google has
- * checked the email, and Microsoft names the organisation, so nobody can ask this about a company they aren't in.
+ * Has a colleague already set up their company here? Only yes or no: never which company or who. A code or
+ * Google has checked the email, and Microsoft names the organisation, so nobody can ask this about a company they aren't in.
  */
 export async function colleagueIsHere(identity: Identity): Promise<boolean> {
-  if (!usable(identity)) return false;
   if (identity.issuer.startsWith(MICROSOFT)) {
     if (identity.issuer.includes(PERSONAL_TENANT)) return false;
     return (await allCompaniesDb.account.count({ where: { issuer: identity.issuer } })) > 0;
   }
   const domain = clean(identity.email).split("@")[1] ?? "";
   if (!identity.emailVerified || !domain || PUBLIC_MAIL.has(domain)) return false;
-  return (await allCompaniesDb.account.count({ where: { issuer: identity.issuer, email: { endsWith: `@${domain}` } } })) > 0;
+  return (await allCompaniesDb.account.count({ where: { email: { endsWith: `@${domain}` } } })) > 0;
 }
 
 export type NewCompany = { company: string; name: string; title: string; office: string };
 
 /** Creates the company and its first person, who is both its company admin and its IT admin: all or nothing. */
 export async function createCompany(identity: Identity, input: NewCompany): Promise<{ session: SessionData } | { error: Reason }> {
-  if (!usable(identity)) return { error: "not_connected" };
   if (identity.issuer === GOOGLE && !identity.emailVerified) return { error: "unverified" };
+  // One email can sign in to several companies, so without this it could make any number of them.
+  if (identity.issuer === EMAIL_ISSUER && (await allCompaniesDb.account.count({ where: { email: clean(identity.email), employee: { is: { orgAdmin: true } } } })) >= 3) return { error: "too_many_companies" };
   const orgId = randomUUID();
   const employeeId = randomUUID();
   const own = <T extends object>(row: T) => ({ orgId, ...row });
@@ -214,7 +242,7 @@ export async function createCompany(identity: Identity, input: NewCompany): Prom
       await tx.employee.create({
         data: own({ id: employeeId, email: clean(identity.email), name: input.name, title: input.title, role: "IT_ADMIN", orgAdmin: true, location: "MAIN", departmentId: "IT" }),
       });
-      const account = await tx.account.create({ data: own({ employeeId, issuer: identity.issuer, subject: identity.subject, email: clean(identity.email) }) });
+      const account = await tx.account.create({ data: own({ employeeId, issuer: identity.issuer, subject: identity.issuer === EMAIL_ISSUER ? employeeId : identity.subject, email: clean(identity.email) }) });
       await tx.roleHistory.create({
         data: own({ employeeId, event: "JOINED", newTitle: input.title, newRole: "IT_ADMIN", newDepartmentId: "IT", newLocation: "MAIN", source: "SIGN_UP", changedById: employeeId }),
       });

@@ -10,7 +10,7 @@ import { recordPersonApp, removePersonApp, saveDetails } from "./actions";
 
 type Details = { id: string; name: string; email: string; employeeNumber: string | null };
 
-/** Name, email and employee number. A new email means a new invite. */
+/** Name, email and employee number. A new email is where their sign-in codes go. */
 export function DetailsForm({ person, connected }: { person: Details; connected: boolean }) {
   const [v, setV] = useState({ name: person.name, email: person.email, employeeNumber: person.employeeNumber ?? "" });
   const { pending, run } = useRun();
@@ -21,7 +21,7 @@ export function DetailsForm({ person, connected }: { person: Details; connected:
     <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); run(() => saveDetails({ employeeId: person.id, ...v })); }}>
       <div className="grid gap-4 sm:grid-cols-3">
         <Field label="Full name"><Input value={v.name} onChange={set("name")} maxLength={100} autoComplete="off" /></Field>
-        <Field label="Work email" hint={newEmail && connected ? "They'll be signed out and need a new invite." : undefined}><Input type="email" value={v.email} onChange={set("email")} maxLength={200} autoComplete="off" /></Field>
+        <Field label="Work email" hint={newEmail && connected ? "They'll be signed out. From then on their codes go to this email, so check it well." : undefined}><Input type="email" value={v.email} onChange={set("email")} maxLength={200} autoComplete="off" /></Field>
         <Field label="Employee number" optional><Input value={v.employeeNumber} onChange={set("employeeNumber")} maxLength={40} autoComplete="off" /></Field>
       </div>
       <div><Button type="submit" variant="secondary" disabled={pending || !changed}>Save details</Button></div>

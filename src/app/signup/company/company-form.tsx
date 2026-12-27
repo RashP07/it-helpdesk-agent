@@ -22,7 +22,7 @@ export function CompanyForm({ email, name, colleague }: { email: string; name: s
       {field("office", "Main office", "Mumbai")}
       {colleague && (
         <Callout tone="warning" title="Your organisation may already be here">
-          Someone with the same work account has set up a company. If that&apos;s yours, ask your IT team for an invite link instead: a second company starts empty and stays separate.
+          Someone with an email from the same company has already set it up. If that&apos;s yours, ask your IT team to add you to their list of people instead: a second company starts empty and stays separate.
         </Callout>
       )}
       {colleague && <CheckboxChoice name="anyway" label="Create a separate company anyway" />}

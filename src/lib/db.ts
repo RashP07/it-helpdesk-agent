@@ -93,6 +93,8 @@ const DELETES = new Set(["delete", "deleteMany"]);
 
 /** Adds the company to one database call. Anything it doesn't recognise is refused, not let through. */
 function limitTo(orgId: string, model: string, operation: string, args: Args) {
+  // Sign-in codes belong to no company, so no company may see them.
+  if (model === "LoginCode") throw new Error("Sign-in codes aren't part of a company's data.");
   if (model === "Organization") {
     // A company can read its own record. Creating, renaming or deleting companies isn't done from here.
     if (!READS.has(operation)) throw new Error(`Organization.${operation} isn't allowed here.`);
