@@ -260,6 +260,24 @@ describe("the file", () => {
     expect(await c.db.auditLog.findFirst({ where: { action: "audit_download" } })).toMatchObject({ actorId: c.boss.id, detail: "Downloaded 805 records from the audit log." });
   }, 30_000);
 
+  it("keeps the order things happened in when many share one moment, also records from before they had a number", async () => {
+    const c = await company();
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    try {
+      await c.db.$transaction(async (tx) => { for (let i = 0; i < 450; i++) await writeAudit(tx, c.id, entry(c.boss, { detail: `row ${i}.` })); }, { timeout: 60_000 });
+      const old = Array.from({ length: 450 }, (_, i) => ({ actorId: c.boss.id, action: "person_edit", input: "{}", outcome: "SUCCESS", detail: `old ${i}.`, createdAt: new Date() }));
+      // Records from before the numbering, which writeAudit() can't make.
+      await c.db.auditLog.createMany({ data: old });
+    } finally {
+      vi.useRealTimers();
+    }
+    const lines = (await read((await auditFile(c.boss, NONE)).lines)).trim().split("\r\n").slice(1);
+    expect(new Set(lines).size).toBe(900);
+    expect(lines.filter((l) => l.includes("row ")).map((l) => Number(/row (\d+)\./.exec(l)![1]))).toEqual(Array.from({ length: 450 }, (_, i) => i));
+    const newest = (await searchAudit(c.boss, { ...NONE, q: "row" }, 1, 5)).rows.map((r) => r.detail);
+    expect(newest).toEqual([449, 448, 447, 446, 445].map((n) => `row ${n}.`));
+  }, 30_000);
+
   it("can't run as a formula, and commas, quotes and new lines stay in their cell", () => {
     expect(cell("=HYPERLINK(1)")).toBe("'=HYPERLINK(1)");
     for (const x of ["+1", "-1", "@x", "\t=1", " =1"]) expect(cell(x).replace(/^"/, "")).toMatch(/^'/);

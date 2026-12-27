@@ -14,6 +14,10 @@ import { canOpenPage } from "@/lib/permissions";
 import { ticketStatus } from "@/lib/tickets";
 import { startOfDay } from "@/lib/work-time";
 
+// Several records can share one millisecond, so their number decides. The id is for records from before the numbers.
+const OLDEST_FIRST = [{ createdAt: "asc" as const }, { seq: "asc" as const }, { id: "asc" as const }];
+const NEWEST_FIRST = [{ createdAt: "desc" as const }, { seq: "desc" as const }, { id: "desc" as const }];
+
 // ---------------------------------------------------------------- Plain words
 
 export const KINDS = { access: "App access", tickets: "Tickets", people: "People and sign-in", devices: "Devices", settings: "Settings", content: "Articles and feedback", audit: "This log", lookups: "Looking things up" } as const;
@@ -173,7 +177,7 @@ export async function searchAudit(user: CurrentUser, f: Filters, page: number, s
   const where = await whereFor(db, f);
   const total = await db.auditLog.count({ where });
   const at = Math.min(page, Math.max(1, Math.ceil(total / size)));
-  const rows = await db.auditLog.findMany({ where, include: withActor, orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip: (at - 1) * size, take: size });
+  const rows = await db.auditLog.findMany({ where, include: withActor, orderBy: NEWEST_FIRST, skip: (at - 1) * size, take: size });
   const names = await namesOf(db, rows);
   return { total, page: at, rows: rows.map((r) => ({ ...r, about: subjectIn(names, r)?.name ?? null, state: sealState(r) })) };
 }
@@ -202,7 +206,7 @@ export async function auditFile(user: CurrentUser, f: Filters, now = new Date())
     yield `\uFEFF${["Number", `Time (${zone})`, "Exact time (UTC)", "Done by", "Email", "About", "About (email)", "Action", "Result", "Details", "Rule", "AI model", "AI instructions", "Unchanged"].map(cell).join(",")}\r\n`;
     let last: string | null = null;
     for (;;) {
-      const rows: Row[] = await db.auditLog.findMany({ where, include: withActor, orderBy: [{ createdAt: "asc" }, { id: "asc" }], take: 400, ...(last && { cursor: { id: last }, skip: 1 }) });
+      const rows: Row[] = await db.auditLog.findMany({ where, include: withActor, orderBy: OLDEST_FIRST, take: 400, ...(last && { cursor: { id: last }, skip: 1 }) });
       const names = await namesOf(db, rows);
       yield rows.map((r) => {
         const who = subjectIn(names, r);
@@ -257,7 +261,7 @@ const rowsAbout = (db: OrgDb, requestId: string | null, ticketId: string | null)
       ...(requestId ? [{ requestId }, { seq: null, input: { contains: `"approvalId":${JSON.stringify(requestId)}` } }] : []),
       ...(ticketId ? [{ ticketId }, { seq: null, input: { contains: `"ticketId":${JSON.stringify(ticketId)}` } }] : []),
     ] },
-    include: withActor, orderBy: [{ createdAt: "asc" }, { id: "asc" }], take: 200,
+    include: withActor, orderBy: OLDEST_FIRST, take: 200,
   });
 
 async function requestStory(db: OrgDb, id: string): Promise<Story | null> {
