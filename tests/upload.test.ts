@@ -185,6 +185,14 @@ describe("uploading employees", () => {
     expect((await people(THREE, {}, await load((await who("dev")).id))).result.message).toMatch(/Only IT admins/);
   });
 
+  it("finds the person uploading as a manager by their number in the file, without changing their record", async () => {
+    const { plan } = await people(`BK-1,Boss One,${boss.email},Big Chief,IT,,Pune\nBK-2,Divya Menon,${at("divya")},Lead,Engineering,BK-1,Pune\nBK-3,Rohan Das,${at("rohan")},Engineer,Engineering,BK-2,Pune\n`);
+    expect(plan.fixes).toEqual([]);
+    expect((await who("divya")).managerId).toBe(boss.id);
+    expect((await who("rohan")).managerId).toBe((await who("divya")).id);
+    expect(await db.employee.findUnique({ where: { id: boss.id } })).toMatchObject({ title: "IT Head", employeeNumber: null, managerId: null, orgAdmin: true });
+  });
+
   it("is refused when something changed since the preview, and nothing is half done", async () => {
     const i = input("people", HEAD + THREE);
     const plan = await planPeople(db, boss, i);

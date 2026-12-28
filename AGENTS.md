@@ -92,6 +92,7 @@ when adding components. In server components, import icons from `@phosphor-icons
   Reports take their period from `src/lib/period.ts`, so two pages never disagree.
 - Emails go through `writeEmails()` (`src/lib/email.ts`), in the same transaction as their cause. No links, tokens or text typed by employees in the saved copy.
 - Clean text people type or upload with `label()` or `lines()` (`src/lib/text.ts`) before saving it.
+- Code that makes a request wait for someone, or moves one to someone else, calls `tellApprovers()` (`src/lib/tell-approver.ts`) in the same transaction.
 - Companies can have thousands of people: page lists, use the searching pickers in `src/app/(app)/person-picker.tsx`, and read long
   lists with `everyRow` (`src/lib/db.ts`), because SQLite refuses very long ones.
 - Only `src/lib/llm.ts` talks to the LLM provider (OpenRouter, model DeepSeek Flash, via the OpenAI-compatible API), so the provider can be swapped by changing `.env` (LLM_BASE_URL, LLM_MODEL).

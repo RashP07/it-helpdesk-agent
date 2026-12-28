@@ -112,9 +112,12 @@ export function ticketStatus(t: TicketState): { text: string; tone: TicketTone }
 
 // ---------------------------------------------------------------- The manager's step
 
+const toApprove = (user: CurrentUser) => ({ ...decidesFor(user), requesterId: { not: user.id }, status: "AWAITING_APPROVAL" });
+export const ticketsToApproveCount = (user: CurrentUser) => dbFor(user.org.id).ticket.count({ where: toApprove(user) });
+
 /** Ticket requests waiting for this person's yes or no. */
 export function ticketsToApprove(user: CurrentUser) {
-  return everyRow((p) => dbFor(user.org.id).ticket.findMany({ where: { ...decidesFor(user), requesterId: { not: user.id }, status: "AWAITING_APPROVAL" }, include: withPeople, orderBy: { number: "asc" }, ...p }));
+  return everyRow((p) => dbFor(user.org.id).ticket.findMany({ where: toApprove(user), include: withPeople, orderBy: { number: "asc" }, ...p }));
 }
 
 /** Ticket requests this person has decided, newest first. */

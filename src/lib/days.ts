@@ -24,6 +24,16 @@ export function isTimeZone(zone: string) {
   }
 }
 
+// Some browsers still use the old name of a city, and then nobody finds the new one.
+const RENAMED: Record<string, string> = {
+  "Asia/Calcutta": "Asia/Kolkata", "Asia/Katmandu": "Asia/Kathmandu", "Asia/Rangoon": "Asia/Yangon", "Asia/Saigon": "Asia/Ho_Chi_Minh",
+  "Europe/Kiev": "Europe/Kyiv", "America/Buenos_Aires": "America/Argentina/Buenos_Aires", "Atlantic/Faeroe": "Atlantic/Faroe",
+};
+export const modernZone = (zone: string) => RENAMED[zone] ?? zone;
+/** Every time zone to choose from, for a picker. `also`: the ones already chosen. */
+export const zoneOptions = (...also: string[]) =>
+  [...new Set([...also, "UTC", ...Intl.supportedValuesOf("timeZone").map(modernZone)])].map((z) => ({ value: z, label: z.replaceAll("_", " ") }));
+
 /** The day and the hour it is right now in a time zone. */
 export function localTime(zone: string, now = new Date()) {
   const parts = Object.fromEntries(

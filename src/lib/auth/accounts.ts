@@ -224,7 +224,7 @@ export async function colleagueIsHere(identity: Identity): Promise<boolean> {
   return (await allCompaniesDb.account.count({ where: { email: { endsWith: `@${domain}` } } })) > 0;
 }
 
-export type NewCompany = { company: string; name: string; title: string; office: string };
+export type NewCompany = { company: string; name: string; title: string; office: string; /** Left out: UTC, until Settings says otherwise. */ timeZone?: string };
 
 /** Creates the company and its first person, who is both its company admin and its IT admin: all or nothing. */
 export async function createCompany(identity: Identity, input: NewCompany): Promise<{ session: SessionData } | { error: Reason }> {
@@ -237,6 +237,7 @@ export async function createCompany(identity: Identity, input: NewCompany): Prom
   try {
     return await allCompaniesDb.$transaction(async (tx) => {
       await tx.organization.create({ data: { id: orgId, name: input.company } });
+      if (input.timeZone) await tx.companySetup.create({ data: own({ timeZone: input.timeZone }) });
       await tx.department.createMany({ data: STARTER_DEPARTMENTS.map(own) });
       await tx.office.create({ data: own({ id: "MAIN", name: input.office }) });
       await tx.employee.create({

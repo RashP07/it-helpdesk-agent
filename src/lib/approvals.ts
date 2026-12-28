@@ -17,7 +17,8 @@ import type { AuditOutcome, Risk } from "@/lib/domain";
 import { notify } from "@/lib/notify";
 import { decidesFor, mayDecideFor, waitingFor, whyDecides, withStandIn } from "@/lib/cover";
 import { decideAccess } from "@/lib/permissions";
-import { openInstallTicket } from "@/lib/tickets";
+import { tellApprovers } from "@/lib/tell-approver";
+import { openInstallTicket, ticketsToApproveCount } from "@/lib/tickets";
 
 export type Step = "MANAGER" | "IT_REVIEW";
 export type Decision = "APPROVE" | "DENY";
@@ -47,31 +48,39 @@ export function statusText(a: ApprovalState & { approver: Parameters<typeof wait
 
 const withPeople = { requester: true, app: true, approver: withStandIn, managerApprovedBy: true, decidedBy: true } as const;
 
+const managerStep = (user: CurrentUser) => ({ ...decidesFor(user), requesterId: { not: user.id }, status: "PENDING", managerApprovedAt: null });
+const itStep = (user: CurrentUser) => ({ status: "PENDING", needsItReview: true, managerApprovedAt: { not: null }, requesterId: { not: user.id }, managerApprovedById: { not: user.id } });
+
+/** How many decisions wait for this person: the rows under "Waiting for you" on the Approvals page. */
+export async function waitingCount(user: CurrentUser) {
+  const db = dbFor(user.org.id);
+  const counts = await Promise.all([
+    db.approval.count({ where: managerStep(user) }),
+    user.role === "IT_ADMIN" ? db.approval.count({ where: itStep(user) }) : 0,
+    ticketsToApproveCount(user),
+  ]);
+  return counts.reduce((a, b) => a + b, 0);
+}
+
 /** Requests waiting for this person: their reports' requests, those of a manager they stand in for, and (IT admins) high-risk requests at the IT step. */
 export async function pendingFor(user: CurrentUser) {
   const db = dbFor(user.org.id);
-  const managerStep = everyRow((p) => db.approval.findMany({
-    where: { ...decidesFor(user), requesterId: { not: user.id }, status: "PENDING", managerApprovedAt: null },
+  const first = everyRow((p) => db.approval.findMany({
+    where: managerStep(user),
     include: withPeople,
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     ...p,
   }));
-  const itStep =
+  const second =
     user.role === "IT_ADMIN"
       ? everyRow((p) => db.approval.findMany({
-          where: {
-            status: "PENDING",
-            needsItReview: true,
-            managerApprovedAt: { not: null },
-            requesterId: { not: user.id },
-            managerApprovedById: { not: user.id },
-          },
+          where: itStep(user),
           include: withPeople,
           orderBy: [{ managerApprovedAt: "asc" }, { id: "asc" }],
           ...p,
         }))
       : Promise.resolve([]);
-  const [a, b] = await Promise.all([managerStep, itStep]);
+  const [a, b] = await Promise.all([first, second]);
   return [...a, ...b];
 }
 
@@ -172,6 +181,7 @@ async function check(
       data: { managerApprovedById: actor.id, managerApprovedAt: new Date() },
     });
     if (done.count !== 1) return refuse("Someone else decided this request a moment ago. Refresh to see it.");
+    await tellApprovers(db, [{ approvalId: a.id }]);
     return {
       outcome: "PENDING_APPROVAL",
       about: decided,

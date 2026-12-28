@@ -1,23 +1,15 @@
 import { SignOutIcon } from "@phosphor-icons/react/dist/ssr";
 import { Avatar, Button } from "@/components";
 import { requireUser } from "@/lib/auth/current-user";
-import { dbFor } from "@/lib/db";
 import { signOut } from "@/lib/auth/actions";
-import { PAGES, canOpenPage, pagesFor, type PageId } from "@/lib/permissions";
-import { feedbackToReviewCount } from "@/lib/feedback";
-import { ticketsToDoCount } from "@/lib/tickets";
+import { menuCounts } from "@/lib/menu-counts";
+import { PAGES, pagesFor } from "@/lib/permissions";
 import { SidebarNav } from "./sidebar-nav";
 import { RoleBadge, initials } from "./people";
 
 export async function Sidebar() {
   const user = await requireUser();
-  // Unread updates (request decisions, installs, job changes) show on My requests; work waiting for IT shows on Tickets.
-  const [unread, todo, toReview] = await Promise.all([
-    dbFor(user.org.id).notification.count({ where: { employeeId: user.id, readAt: null } }),
-    canOpenPage(user, "tickets") ? ticketsToDoCount(user) : 0,
-    canOpenPage(user, "feedback") ? feedbackToReviewCount(user) : 0,
-  ]);
-  const counts: Partial<Record<PageId, number>> = { requests: unread, tickets: todo, feedback: toReview };
+  const counts = await menuCounts(user);
   const items = pagesFor(user).map((id) => ({ id, label: PAGES[id].label, href: PAGES[id].href, count: counts[id] ?? 0 }));
 
   return (

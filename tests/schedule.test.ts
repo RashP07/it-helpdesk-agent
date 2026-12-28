@@ -524,5 +524,5 @@ describe("the job runner", () => {
     expect((await get(p.id)).active).toBe(false);
     expect(await db.job.count()).toBe(Object.keys(JOBS).length);
     for (const o of others) await dbFor(o.id).job.deleteMany({ where: { nextRunAt: far } });
-  });
+  }, 60_000); // goes through every company the other tests made
 });

@@ -59,6 +59,8 @@ export async function planPeople(c: OrgTx, actor: CurrentUser, { rows, mapping, 
   const inFile: { person: Person; manager: string; line: number }[] = [];
   const seen = new Map<string, { line: number; text: string }>();
   let repeated = 0, untouched = 0, noTitle = 0;
+  // Someone whose own row is left alone can still be a manager: their number in the file finds them, but isn't saved.
+  const onlyToFind = new Map<string, string>();
 
   // 1. Each row: who is it, and what does it change?
   for (const row of problem ? [] : rows) {
@@ -135,6 +137,7 @@ export async function planPeople(c: OrgTx, actor: CurrentUser, { rows, mapping, 
       if (why) wrong(why);
       else set("email", email, "Email", person.email, `${email}${person.account ? " (signed out, now signs in with this email)" : ""}`);
     }
+    if (data.number && !person.number && (person.id === actor.id || (person.orgAdmin && !actor.orgAdmin))) onlyToFind.set(person.id, data.number);
     if (said.length && person.id === actor.id) { untouched++; }
     else if (said.length && person.orgAdmin && !actor.orgAdmin) wrong(`${person.name} is a company admin. Only another company admin can change their record.`);
     else if (said.length) updates.push({ person, data, said });
@@ -143,7 +146,7 @@ export async function planPeople(c: OrgTx, actor: CurrentUser, { rows, mapping, 
 
   // 2. Managers: found among everyone here plus everyone in the file, by their email or number after the upload.
   const after = new Map(updates.map((u) => [u.person.id, u.data]));
-  const everyone = [...people, ...added].map((p) => ({ ...p, email: after.get(p.id)?.email ?? p.email, number: after.get(p.id)?.number ?? p.number }));
+  const everyone = [...people, ...added].map((p) => ({ ...p, email: after.get(p.id)?.email ?? p.email, number: after.get(p.id)?.number ?? p.number ?? onlyToFind.get(p.id) ?? null }));
   const byId = new Map([...people, ...added].map((p) => [p.id, p]));
   const find = finder(everyone, options.byName);
   const managerOf = new Map([...people, ...added].map((p) => [p.id, p.managerId]));

@@ -6,6 +6,7 @@ import { statusText } from "@/lib/approvals";
 import { openInstall, openInstallTicket, ticketStatus } from "@/lib/tickets";
 import { defineTool } from "../types";
 import { findApprover, hasItReviewer, waitingFor, withStandIn } from "@/lib/cover";
+import { tellApprovers } from "@/lib/tell-approver";
 import { findApp } from "./helpers";
 
 const RULE: Record<string, string> = {
@@ -120,6 +121,7 @@ export const requestAccess = defineTool({
           const approval = await tx.approval.create({
             data: { requesterId: user.id, approverId: approver.id, appId: app.id, reason, needsItReview: needsIt },
           });
+          await tellApprovers(tx, [{ approvalId: approval.id }]);
           return { approval };
         });
         if ("waiting" in created && created.waiting) return alreadyWaiting(app.name, created.waiting);

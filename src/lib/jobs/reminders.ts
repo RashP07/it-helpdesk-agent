@@ -2,12 +2,10 @@
 
 import { appUrl } from "@/lib/auth/app-url";
 import type { CurrentUser } from "@/lib/auth/load-user";
-import { standInOf, withStandIn } from "@/lib/cover";
+import { decidersNow, withStandIn } from "@/lib/cover";
 import { DAY_MS, localTime } from "@/lib/days";
 import { dbFor, everyRow, type OrgTx } from "@/lib/db";
 import { emailOn, greet, inviteEmail, writeEmails } from "@/lib/email";
-import { APPROVER_ROLES } from "@/lib/permissions";
-import type { Role } from "@/lib/domain";
 import { isOpen, loadHours, workingDaysBetween } from "@/lib/work-time";
 
 /** True if this may be said now, and remembers that it was. At most `max` times, at least `everyMs` apart. */
@@ -42,20 +40,15 @@ export async function remindWaiting(org: CurrentUser["org"], now = new Date()) {
     everyRow((p) => db.ticket.findMany({ where: { status: "AWAITING_APPROVAL" }, include: { requester: { select: { name: true } }, approver: withStandIn }, orderBy: { number: "asc" }, ...p })),
     db.employee.findMany({ where: { role: "IT_ADMIN", active: true }, select: { id: true, name: true } }),
   ]);
-  /** The person it waits for, or their stand-in while they're away. Never the person who asked. */
-  const decider = (a: NonNullable<(typeof tickets)[number]["approver"]>, requesterId: string) => {
-    const who = standInOf(a, now) ?? a;
-    return [who.id === requesterId ? a : who].filter((p) => p.active && APPROVER_ROLES.includes(p.role as Role) && p.id !== requesterId).map(({ id, name }) => ({ id, name }));
-  };
   const waiting: Waiting[] = [];
   for (const a of approvals) {
     const what = `${a.requester.name}: ${a.app.name}`;
     if (a.needsItReview && a.managerApprovedAt) {
       waiting.push({ key: `approval:${a.id}:it`, since: a.managerApprovedAt, what: `${what} (IT review)`, to: itAdmins.filter((p) => p.id !== a.requesterId && p.id !== a.managerApprovedById), stuckWith: "the IT review" });
-    } else waiting.push({ key: `approval:${a.id}:${a.approverId}`, since: a.createdAt, what, to: decider(a.approver, a.requesterId), stuckWith: a.approver.name });
+    } else waiting.push({ key: `approval:${a.id}:${a.approverId}`, since: a.createdAt, what, to: decidersNow(a.approver, a.requesterId, now), stuckWith: a.approver.name });
   }
   // The title is what an employee typed, so it stays out of emails: a link in it would look like ours.
-  for (const t of tickets) if (t.approver) waiting.push({ key: `ticket:${t.id}:${t.approverId}`, since: t.createdAt, what: `${t.requester.name}: ticket #${t.number}`, to: decider(t.approver, t.requesterId), stuckWith: t.approver.name });
+  for (const t of tickets) if (t.approver) waiting.push({ key: `ticket:${t.id}:${t.approverId}`, since: t.createdAt, what: `${t.requester.name}: ticket #${t.number}`, to: decidersNow(t.approver, t.requesterId, now), stuckWith: t.approver.name });
 
   const late = waiting.filter((w) => w.to.length && daysSince(w.since) >= WAIT_DAYS);
   if (!late.length) return;

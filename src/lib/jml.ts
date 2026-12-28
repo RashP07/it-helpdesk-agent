@@ -16,6 +16,7 @@ import { approverWithoutManager } from "@/lib/cover";
 import { addDays, isoDay, readDay, sayDay, todayAt } from "@/lib/days";
 import { ROLES, type Risk, type Role } from "@/lib/domain";
 import { decideAccess } from "@/lib/permissions";
+import { tellApprovers } from "@/lib/tell-approver";
 import { EMAIL, label } from "@/lib/text";
 import { describeTicket, openInstall, openTicket } from "@/lib/tickets";
 
@@ -732,6 +733,7 @@ export async function planLastDay(c: OrgTx, actor: Actor, input: LastDayInput): 
 // ---------------------------------------------------------------- Apply
 
 export async function run(tx: OrgTx, actor: Actor, ops: Op[]) {
+  const moved: Parameters<typeof tellApprovers>[1] = [];
   for (const op of ops) {
     switch (op.t) {
       case "create":
@@ -766,6 +768,7 @@ export async function run(tx: OrgTx, actor: Actor, ops: Op[]) {
         await tx.grant.deleteMany({ where: { employeeId: op.employeeId, appId: op.appId } });
         break;
       case "reroute":
+        moved.push({ approvalId: op.approvalId });
         await tx.approval.update({ where: { id: op.approvalId }, data: { approverId: op.approverId } });
         break;
       case "cancel":
@@ -781,6 +784,7 @@ export async function run(tx: OrgTx, actor: Actor, ops: Op[]) {
         await tx.ticket.update({ where: { id: op.ticketId }, data: { status: "CLOSED", resolvedAt: new Date(), closedAs: "NOT_NEEDED", closeNote: op.note } });
         break;
       case "rerouteTicket":
+        moved.push({ ticketId: op.ticketId });
         await tx.ticket.update({ where: { id: op.ticketId }, data: { approverId: op.approverId } });
         break;
       case "describeTicket":
@@ -797,6 +801,8 @@ export async function run(tx: OrgTx, actor: Actor, ops: Op[]) {
         break;
     }
   }
+  // Last, when everyone has their new manager and role.
+  if (moved.length) await tellApprovers(tx, moved, { moved: true });
 }
 
 async function apply(

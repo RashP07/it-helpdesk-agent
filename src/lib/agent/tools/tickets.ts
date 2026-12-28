@@ -7,6 +7,7 @@ import { zoneAt } from "@/lib/days";
 import { isStopped, STILL_OPEN } from "@/lib/ticket-clock";
 import { sayMoment } from "@/lib/work-time";
 import { findApprover, withStandIn } from "@/lib/cover";
+import { tellApprovers } from "@/lib/tell-approver";
 
 export const createTicket = defineTool({
   name: "create_ticket",
@@ -27,7 +28,11 @@ export const createTicket = defineTool({
     if (reason) input.description = `${input.description}\nReason: ${reason}`;
     const approver = type === "REQUEST" ? await findApprover(user) : null;
     if (approver) {
-      const ticket = await openTicket(dbFor(user.org.id), { ...input, requesterId: user.id, status: "AWAITING_APPROVAL", approverId: approver.id });
+      const ticket = await dbFor(user.org.id).$transaction(async (tx) => {
+        const t = await openTicket(tx, { ...input, requesterId: user.id, status: "AWAITING_APPROVAL", approverId: approver.id });
+        await tellApprovers(tx, [{ ticketId: t.id }]);
+        return t;
+      });
       return {
         outcome: "PENDING_APPROVAL",
         message: `Ticket #${ticket.number} ("${ticket.title}") was sent to ${approver.label} for approval. Once approved, it goes to the IT team.`,

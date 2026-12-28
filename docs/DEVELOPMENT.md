@@ -134,7 +134,7 @@ Events: `employee.joined`, `employee.role_changed` / `employee.moved` (send only
 
 A new joiner can have a **first day** in the future. Until then they can't sign in, have no apps and can't be chosen as a manager; IT already gets the laptop ticket. On the day they get their starter apps by themselves, and the admins hear that they can sign in now. A **last day** works the same way: the person works through that day and is offboarded after it. The admins get a week's notice. The person isn't told by the app.
 
-In the database, someone who hasn't started has `active = false` and a `startsOn`. Someone who left has no `startsOn`. Which day it is depends on the time zone of the person's office, or the company's if the office has none (**Settings > Offices** and **Time zone**, UTC until it's set).
+In the database, someone who hasn't started has `active = false` and a `startsOn`. Someone who left has no `startsOn`. Which day it is depends on the time zone of the person's office, or the company's if the office has none (**Settings > Offices** and **Time zone**). At sign-up the company gets the time zone of the computer it signs up on, and can choose another one there.
 
 ## Work the app does by itself
 
@@ -170,6 +170,12 @@ Set by a company admin under **Settings**: working days and hours, holidays, and
 - **Tickets > See what was late** counts what IT finished. Cancelled tickets and ones a manager denied are left out.
 
 The sums are in `src/lib/work-time.ts`, the rules in `src/lib/ticket-clock.ts`. Not possible yet: different hours on different days, lunch breaks, night shifts past midnight, and holidays for one office only.
+
+## Telling the approver
+
+When a request starts waiting for someone, they get a message in the app and an email at once: the manager (or their stand-in), then the IT admins for the second approval of a high-risk app, and the new approver when a job change moves a request. `tellApprovers()` in `src/lib/tell-approver.ts` does all of them, in the same transaction as the request. One person gets at most 10 of these emails an hour. The `REMINDERS` job follows up later.
+
+The menu shows how many decisions wait for you next to **Approvals**. It asks `/api/counts` again on each page, when you come back to the tab, and once a minute while it's in front (`src/lib/menu-counts.ts`).
 
 ## My profile
 
@@ -248,6 +254,7 @@ src/
     ├── days.ts          calendar days and time zones
     ├── upload/          staff, device and app lists from CSV or Excel
     ├── cover.ts         stand-in and backup approvers
+    ├── tell-approver.ts tells whoever decides, the moment a request starts waiting for them
     ├── setup.ts         the Home page's totals and checklist
     ├── docs/            help articles: writing and search
     └── llm.ts           the only file that talks to the AI provider

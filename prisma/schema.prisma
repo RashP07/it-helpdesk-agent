@@ -642,7 +642,7 @@ model Email {
   org        Organization @relation(fields: [orgId], references: [id])
   id         String       @id @default(cuid())
   employeeId String // sent to the address on their record at that moment, unless sendTo is set
-  kind       String // INVITE | INVITE_REMINDER | WAITING_REQUESTS | LAST_DAY | TICKET_TIMES | EMAIL_CHANGED
+  kind       String // INVITE | INVITE_REMINDER | NEW_REQUEST | WAITING_REQUESTS | LAST_DAY | TICKET_TIMES | EMAIL_CHANGED
   // Only when it must go to another address than the one on their record: their old one, after a change.
   sendTo     String?
   subject    String

@@ -45,6 +45,18 @@ export function decidesFor(user: Pick<CurrentUser, "id" | "role" | "org">, now =
   return { OR: [own, { approver: { standInId: user.id, standInFrom: { lte: today }, standInUntil: { gte: today } } }] };
 }
 
+/** Who has to decide it right now: the approver, or their stand-in while they're away. Never the person who asked. */
+export function decidersNow(approver: Away & StandIn, requesterId: string, now = new Date()) {
+  const cover = standInOf(approver, now);
+  const who = cover && cover.id !== requesterId ? cover : approver;
+  return canDecide(who) && who.id !== requesterId ? [{ id: who.id, name: who.name }] : [];
+}
+
+/** The IT admins who may give the second yes for a high-risk app: not who asked, and not who gave the first one. */
+export function itReviewers(c: OrgTx, requesterId: string, firstApproverId: string | null) {
+  return c.employee.findMany({ where: { role: "IT_ADMIN", active: true, id: { notIn: [requesterId, firstApproverId ?? ""] } }, select: { id: true, name: true } });
+}
+
 /** Whether `actor` may decide something that waits for `approverId`. */
 export async function mayDecideFor(c: OrgTx, actor: Pick<CurrentUser, "id" | "role">, approverId: string | null) {
   if (!approverId) return false;

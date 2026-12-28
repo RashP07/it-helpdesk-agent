@@ -4,6 +4,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { allCompaniesDb } from "@/lib/db";
+import { isTimeZone, modernZone } from "@/lib/days";
 import { EMAIL } from "@/lib/text";
 import { EMAIL_ISSUER, REASONS, colleagueIsHere, createCompany, enterCompany, readInvite, type Reason } from "./accounts";
 import { checkCode, networkOf, sendCode } from "./codes";
@@ -103,7 +104,7 @@ export async function chooseCompany(form: FormData) {
 }
 
 const text = (label: string) => z.string().trim().min(2, `Enter ${label}.`).max(80, "Use at most 80 characters.");
-const Company = z.object({ company: text("your company's name"), name: text("your full name"), title: text("your job title"), office: text("your main office") });
+const Company = z.object({ company: text("your company's name"), name: text("your full name"), title: text("your job title"), office: text("your main office"), timeZone: z.string().max(64).transform(modernZone).refine(isTimeZone).optional().catch(undefined) });
 export type CompanyForm = { errors: Partial<Record<keyof z.infer<typeof Company>, string>>; message?: string };
 
 export async function startCompany(_: CompanyForm, form: FormData): Promise<CompanyForm> {

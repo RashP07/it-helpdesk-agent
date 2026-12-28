@@ -7,6 +7,7 @@ import {
   Badge, Button, Callout, Card, CheckboxChoice, CopyButton, Dialog, DialogClose, Field, IconButton, Input, Select, SwitchChoice,
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components";
+import { zoneOptions } from "@/lib/days";
 import type { Risk } from "@/lib/domain";
 import type { AppInput } from "@/lib/settings";
 import type { PersonOption } from "../people/actions";
@@ -235,7 +236,7 @@ function OfficeZone({ office }: { office: Item }) {
   const [open, setOpen] = useState(false);
   const [zone, setZone] = useState(office.timeZone ?? SAME);
   const { pending, run } = useRun();
-  const [all] = useState(() => [{ value: SAME, label: "Same as the company" }, ...[...new Set([...(office.timeZone ? [office.timeZone] : []), "UTC", ...zones()])].map((z) => ({ value: z, label: z.replaceAll("_", " ") }))]);
+  const [all] = useState(() => [{ value: SAME, label: "Same as the company" }, ...zoneOptions(...(office.timeZone ? [office.timeZone] : []))]);
   return (
     <Dialog
       open={open}
@@ -256,11 +257,10 @@ function OfficeZone({ office }: { office: Item }) {
   );
 }
 
-const zones = () => Intl.supportedValuesOf("timeZone");
 export function TimeZone({ current, now }: { current: string; now: string }) {
   const [zone, setZone] = useState(current);
   const { pending, run } = useRun();
-  const [all] = useState(() => [...new Set([current, "UTC", ...zones()])].map((z) => ({ value: z, label: z.replaceAll("_", " ") })));
+  const [all] = useState(() => zoneOptions(current));
   return (
     <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); run(() => setTimeZone(zone)); }}>
       <div className="min-w-56 flex-1"><Combobox label="Time zone" hint={`There it's ${now} now.`} placeholder="Search, for example Kolkata" emptyText="Nothing matches. Try the nearest big city." options={all} value={zone} onValueChange={(z) => z && setZone(z)} /></div>
