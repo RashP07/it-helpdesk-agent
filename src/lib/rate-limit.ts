@@ -6,6 +6,7 @@
 //   accounts count: uploading a long list of made-up people doesn't raise it. The demo lets anyone sign in
 //   as any demo user, so the per-person limit alone isn't enough.
 //
+// Pressing a button under a check uses no AI, so it doesn't count.
 // Counted from the saved chat messages, so it holds across server restarts and several servers.
 // Two messages sent at the very same moment can both get through at the limit; that's acceptable.
 
@@ -38,8 +39,8 @@ function inWords(seconds: number) {
 export async function checkChatLimit(user: CurrentUser, now = new Date()): Promise<LimitCheck> {
   const db = dbFor(user.org.id);
   const since = new Date(now.getTime() - HOUR);
-  const mine = { role: "user", createdAt: { gte: since }, conversation: { employeeId: user.id } };
-  const all = { role: "user", createdAt: { gte: since } };
+  const mine = { role: "user", button: false, createdAt: { gte: since }, conversation: { employeeId: user.id } };
+  const all = { role: "user", button: false, createdAt: { gte: since } };
   const [myCount, allCount, connected] = await Promise.all([db.message.count({ where: mine }), db.message.count({ where: all }), db.account.count()]);
 
   const userMax = perUserLimit();

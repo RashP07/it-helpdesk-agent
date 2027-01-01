@@ -9,11 +9,17 @@ import type { ChatMessage, ToolStep } from "./agent";
 
 export type Tier = "simple" | "complex";
 
+const lastAsked = (history: ChatMessage[]) => [...history].reverse().find((m) => m.role === "user")?.content ?? "";
+/** The message asks for more than one thing. */
+export function asksSeveral(history: ChatMessage[]) {
+  const last = lastAsked(history);
+  return (last.match(/\?/g) ?? []).length >= 2 || /\b(and also|as well as|another thing|two things|also need)\b/i.test(last);
+}
+
 /** Why a turn counts as complex, or null when it's simple. Exported for tests and eval reports. */
 export function complexReason(history: ChatMessage[], steps: ToolStep[] = []): string | null {
-  const last = [...history].reverse().find((m) => m.role === "user")?.content ?? "";
-  if (last.length > 400) return "long message";
-  if ((last.match(/\?/g) ?? []).length >= 2 || /\b(and also|as well as|another thing|two things|also need)\b/i.test(last)) return "several requests";
+  if (lastAsked(history).length > 400) return "long message";
+  if (asksSeveral(history)) return "several requests";
   if (history.filter((m) => m.role === "user").length >= 6) return "long conversation";
   // Mid-turn: the cheap model is struggling.
   if (steps.some((s) => s.result.outcome === "ERROR")) return "a tool call failed";

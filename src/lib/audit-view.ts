@@ -91,6 +91,8 @@ export const ACTIONS: Record<string, { label: string; kind: Kind }> = {
   list_my_tickets: { label: "Looked at their tickets", kind: "lookups" },
   check_my_devices: { label: "Looked at their devices", kind: "lookups" },
   list_pending_approvals: { label: "Looked at what's waiting for them", kind: "lookups" },
+  start_fix: { label: "Started checks from a help article", kind: "lookups" },
+  answer_fix_step: { label: "Went through a check", kind: "lookups" },
   search_docs: { label: "Searched the help articles", kind: "lookups" },
 };
 /** Changes made by the app itself have the source after a colon: "jml_leave:schedule". */

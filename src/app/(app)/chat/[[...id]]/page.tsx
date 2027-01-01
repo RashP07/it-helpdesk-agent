@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { requirePage } from "@/lib/auth/current-user";
 import { getConversation, listConversations, toChatItems, type ChatItem } from "@/lib/chat/conversations";
+import { openFix } from "@/lib/fixes";
 import { NoAccess } from "../../page-shell";
 import { ChatPanel } from "../chat-panel";
 import { ConversationList } from "../conversation-list";
@@ -28,7 +29,7 @@ async function ChatContent({ params }: Props) {
     if (!convo) notFound();
     items = toChatItems(convo.messages);
   }
-  const conversations = await listConversations(user);
+  const [conversations, fix] = await Promise.all([listConversations(user), conversationId ? openFix({ user, conversationId }) : null]);
 
   return (
     <div className="flex min-h-0 flex-1 md:h-dvh md:flex-none">
@@ -40,6 +41,7 @@ async function ChatContent({ params }: Props) {
         key={conversationId ?? "new"}
         conversationId={conversationId}
         initialItems={items}
+        initialFix={fix}
         firstName={user.name.split(" ")[0]}
         role={user.role}
       />

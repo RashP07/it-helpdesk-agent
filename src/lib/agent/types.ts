@@ -16,8 +16,8 @@ export type Budget = {
 export type ToolContext = {
   user: CurrentUser;
   budget?: Budget;
-  /** Which AI asked for it, and in which chat. For the audit log. */
-  by?: { model: string; promptVersion: string; conversationId?: string };
+  /** Which AI asked for it, and in which chat. No AI: the person pressed a button in the chat. For the audit log. */
+  by?: { model?: string; promptVersion?: string; conversationId?: string };
 };
 
 /** What a tool reports back. `message` is written for the LLM to relay to the employee. */
@@ -25,6 +25,8 @@ export type ToolResult = {
   outcome: AuditOutcome;
   message: string;
   data?: unknown;
+  /** Shown to the person word for word, under the model's reply or instead of it. For text the model may not change. */
+  show?: string;
   /** For the audit log only: the gate takes it out before the model sees the result. */
   log?: { rule?: string; requestId?: string; ticketId?: string };
 };

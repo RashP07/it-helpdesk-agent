@@ -12,12 +12,19 @@
 //     ALONE      the agent looked something up or did something, and none of the above
 //     TALK       the agent used no tool ("hello", "thanks"). Left out of the share, or it would look too good.
 //   The agent can't know that a problem is really gone. The 24 hours catch people who gave up on it.
+//
+//   Guided fixes are where it does know, because the person says so. Each problem counts once:
+//     FIXED      they said a check fixed it, and had no ticket opened in the 24 hours after
+//     TICKET     it went to IT, or they had a ticket opened in those 24 hours
+//     OPEN       they stopped, or never said how it went
+//   The same problem again within 24 hours is the same problem: only the last try counts.
 
 import { addDays, DAY_MS, zoneOf } from "@/lib/days";
 import type { CurrentUser } from "@/lib/auth/load-user";
 import type { SavedStep } from "@/lib/chat/conversations";
 import { dbFor, type OrgDb } from "@/lib/db";
-import { NOT_FOUND, titlesIn } from "@/lib/docs/search";
+import { NOT_FOUND, READS_ARTICLES, titlesIn } from "@/lib/docs/search";
+import { NOT_HELPED } from "@/lib/fixes";
 import { TICKET_CATEGORIES, type TicketCategory } from "@/lib/domain";
 import { periodStart, type Period } from "@/lib/period";
 import { canOpenPage } from "@/lib/permissions";
@@ -35,8 +42,18 @@ export function endOf(c: ChatDay, tickets: Date[]): ChatEnd {
   if (tickets.some((t) => +t >= +c.first && +t <= +c.last + DAY_MS)) return "TICKET";
   if (c.steps.some((s) => s.outcome === "PENDING_APPROVAL")) return "APPROVAL";
   const last = c.steps.at(-1);
-  if (c.unanswered || c.bad || last?.outcome === "ERROR" || last?.message === NOT_FOUND) return "NO_HELP";
+  if (c.unanswered || c.bad || last?.outcome === "ERROR" || last?.message === NOT_FOUND || (last && NOT_HELPED.includes(last.message))) return "NO_HELP";
   return last ? "ALONE" : "TALK";
+}
+
+export type FixEnd = "FIXED" | "TICKET" | "OPEN";
+type Try = { employeeId: string; article: string; section: string; status: string; createdAt: Date; lastAt: Date };
+/** Without the tries that were started again within a day. Oldest first, like they come. */
+export const problems = (tries: Try[]) =>
+  tries.filter((t, i) => !tries.slice(i + 1).some((n) => n.employeeId === t.employeeId && n.article === t.article && n.section === t.section && +n.createdAt <= +t.lastAt + DAY_MS));
+export function fixEnd(f: Try, tickets: Date[]): FixEnd {
+  if (f.status === "TICKET" || tickets.some((t) => +t >= +f.createdAt && +t <= +f.lastAt + DAY_MS)) return "TICKET";
+  return f.status === "FIXED" ? "FIXED" : "OPEN";
 }
 
 /** The middle one. Half took less, half took more, so one very slow ticket doesn't change it much. */
@@ -55,7 +72,7 @@ export async function analytics(user: CurrentUser, days: Period, now = new Date(
   const before = startOfDay(zone, addDays(start.day, -days));
   const since = { gte: before, lte: now };
 
-  const [opened, finished, open, chats, ai, asked, top] = await Promise.all([
+  const [opened, finished, open, chats, ai, asked, top, tries] = await Promise.all([
     db.ticket.findMany({ where: { createdAt: since }, select: { createdAt: true, category: true, requesterId: true } }),
     db.ticket.findMany({ where: { ...ANSWERED_BY_IT, resolvedAt: since }, select: { resolvedAt: true, dueAt: true, clockFrom: true, pausedMins: true } }),
     db.ticket.findMany({ where: { status: { in: STILL_OPEN } }, select: { dueAt: true, pausedAt: true, neededBy: true } }),
@@ -63,6 +80,7 @@ export async function analytics(user: CurrentUser, days: Period, now = new Date(
     aiCost(db, start.at, now),
     appsAskedFor(db, start.at, now),
     db.article.findMany({ select: { id: true, title: true } }),
+    db.fix.findMany({ where: { createdAt: since }, select: { employeeId: true, article: true, section: true, status: true, createdAt: true, lastAt: true }, orderBy: { createdAt: "asc" } }),
   ]);
 
   const ticketsOf = new Map<string, Date[]>();
@@ -72,11 +90,14 @@ export async function analytics(user: CurrentUser, days: Period, now = new Date(
     const inside = (d: Date) => +d >= +from && +d < +until;
     const ends: Record<ChatEnd, number> = { ALONE: 0, APPROVAL: 0, TICKET: 0, NO_HELP: 0, TALK: 0 };
     for (const c of chats) if (inside(c.first)) ends[endOf(c, ticketsOf.get(c.employeeId) ?? [])]++;
+    const fixes: Record<FixEnd, number> = { FIXED: 0, TICKET: 0, OPEN: 0 };
+    for (const f of problems(tries)) if (inside(f.createdAt)) fixes[fixEnd(f, ticketsOf.get(f.employeeId) ?? [])]++;
     const done = finished.filter((t) => inside(t.resolvedAt!));
     const timed = done.filter((t) => t.clockFrom);
     const limited = done.filter((t) => t.dueAt);
     return {
       chats: { ...ends, all: ends.ALONE + ends.APPROVAL + ends.TICKET + ends.NO_HELP },
+      fixes: { ...fixes, all: fixes.FIXED + fixes.TICKET + fixes.OPEN },
       opened: opened.filter((t) => inside(t.createdAt)).length,
       finished: done.length,
       withLimit: limited.length,
@@ -93,7 +114,7 @@ export async function analytics(user: CurrentUser, days: Period, now = new Date(
   let notFound = 0;
   for (const c of chats) {
     if (c.first < start.at) continue;
-    const searches = c.steps.filter((s) => s.tool === "search_docs");
+    const searches = c.steps.filter((s) => READS_ARTICLES.includes(s.tool));
     if (searches.some((s) => s.message === NOT_FOUND)) notFound++;
     for (const t of new Set(searches.flatMap((s) => titlesIn(s.message)))) articles.set(t, (articles.get(t) ?? 0) + 1);
   }
@@ -200,7 +221,7 @@ async function aiCost(db: OrgDb, from: Date, until: Date) {
   const of = (kind: string) => kinds.find((k) => k.kind === kind)?._sum.costUsd ?? 0;
   const answering = of("CHAT") + of("SEARCH");
   const counted = firstEver && firstEver.at > from ? firstEver.at : from;
-  const answer = { role: "assistant" };
+  const answer = { role: "assistant", button: false }; // a button's answer uses no AI
   const [answers, uncounted] = await Promise.all([
     firstEver ? db.message.count({ where: { ...answer, createdAt: { gte: counted, lte: until } } }) : 0,
     db.message.count({ where: { ...answer, createdAt: { gte: from, ...(firstEver ? { lt: counted } : { lte: until }) } } }),

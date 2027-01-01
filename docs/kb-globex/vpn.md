@@ -7,4 +7,5 @@ roles: all
 2. Choose **Globex London** and sign in with your work email.
 
 ## If the VPN keeps disconnecting
-Turn off any other VPN, then quit and reopen Tailgate. If it still drops, ask for a ticket.
+- Turn off any other VPN.
+- Quit Tailgate and open it again.

@@ -75,6 +75,7 @@ async function main() {
   async function undo(since: Date) {
     await allCompaniesDb.auditLog.deleteMany({ where: { createdAt: { gte: since } } });
     await allCompaniesDb.grant.deleteMany({ where: { grantedAt: { gte: since } } });
+    await allCompaniesDb.fix.deleteMany({ where: { createdAt: { gte: since } } });
     await allCompaniesDb.ticket.deleteMany({ where: { createdAt: { gte: since } } });
     await allCompaniesDb.approval.deleteMany({ where: { createdAt: { gte: since } } });
     await allCompaniesDb.notification.deleteMany({ where: { createdAt: { gte: since } } });

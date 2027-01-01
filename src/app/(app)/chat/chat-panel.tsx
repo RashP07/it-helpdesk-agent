@@ -6,8 +6,9 @@ import { useRouter } from "next/navigation";
 import { PlusIcon } from "@phosphor-icons/react";
 import { Badge, Button, Callout, LinkButton, Checks, Composer, Messages, MsgActions, MsgAgent, MsgUser, Trace, toast } from "@/components";
 import type { ChatItem, SavedStep } from "@/lib/chat/conversations";
-import type { ChatEvent } from "@/app/api/chat/route";
+import type { ChatEvent, CheckAnswered } from "@/app/api/chat/route";
 import type { Role } from "@/lib/domain";
+import { BUTTON_WORDS, type Answer, type FixView } from "@/lib/fix-words";
 import { sendFeedback } from "../feedback/actions";
 import { BadDialog } from "../feedback/bad-dialog";
 import { actionBadge, stepLabel } from "./labels";
@@ -16,7 +17,7 @@ type AgentItem = Extract<ChatItem, { role: "agent" }> & { live?: boolean; error?
 type Item = Extract<ChatItem, { role: "user" }> | AgentItem;
 
 const SUGGESTIONS: Record<Role, string[]> = {
-  EMPLOYEE: ["Which apps do I have?", "Which apps can I ask for?", "Is my laptop under warranty?", "I lost my phone and can't do MFA"],
+  EMPLOYEE: ["My VPN keeps dropping", "Which apps do I have?", "Which apps can I ask for?", "Is my laptop under warranty?", "I lost my phone and can't do MFA"],
   MANAGER: ["Do I have any requests to approve?", "Which apps do I have?", "Show my open tickets", "Is my laptop under warranty?"],
   IT_ADMIN: ["Do I have any requests to approve?", "Which apps do I have?", "Show my open tickets", "Is my laptop under warranty?"],
 };
@@ -27,24 +28,27 @@ const nextId = () => `local-${++localId}`;
 export function ChatPanel({
   conversationId,
   initialItems,
+  initialFix,
   firstName,
   role,
 }: {
   conversationId?: string;
   initialItems: ChatItem[];
+  initialFix: FixView | null;
   firstName: string;
   role: Role;
 }) {
   const router = useRouter();
   const [items, setItems] = useState<Item[]>(initialItems);
   const [busy, setBusy] = useState(false);
+  const [fix, setFix] = useState(initialFix);
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
-  // Keep the newest message in view.
+  // Keep the newest message in view, and the buttons that appear under it.
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: "end" });
-  }, [items]);
+  }, [items, busy, fix]);
 
   function updateAgent(id: string, change: (a: AgentItem) => AgentItem) {
     setItems((all) => all.map((i) => (i.id === id && i.role === "agent" ? change(i) : i)));
@@ -108,6 +112,7 @@ export function ChatPanel({
           if (e.type === "conversation") newConversationId = e.id;
           if (e.type === "step") updateAgent(agentId, (a) => ({ ...a, steps: [...a.steps, e.step] }));
           if (e.type === "reply") { gotAnswer = true; updateAgent(agentId, (a) => ({ ...a, text: e.text, live: false })); }
+          if (e.type === "fix") setFix(e.fix);
           if (e.type === "saved") updateAgent(agentId, (a) => ({ ...a, savedId: e.id }));
           if (e.type === "error") { gotAnswer = true; problem = e.message; updateAgent(agentId, (a) => ({ ...a, error: e.message, live: false })); }
           // A toast, because a new chat moves to its own address when the reply ends (which resets this list).
@@ -135,6 +140,30 @@ export function ChatPanel({
     }
   }
 
+  /** A button under a check. It uses no AI, so it's quick and doesn't count towards the hourly limit. */
+  async function press(answer: Answer) {
+    if (busy || !fix || !conversationId) return;
+    const userId = nextId(), agentId = nextId();
+    setItems((all) => [...all, { id: userId, role: "user", text: BUTTON_WORDS[answer] }, { id: agentId, role: "agent", text: "", steps: [], live: true, savedId: "" }]);
+    setBusy(true);
+    try {
+      const res = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ conversationId, check: fix.check, answer }) });
+      if (res.status === 401) return router.push("/login");
+      const r = (await res.json().catch(() => null)) as (CheckAnswered & { error?: string }) | null;
+      if (!res.ok || !r) throw new Error(r?.error ?? "Something went wrong.");
+      updateAgent(agentId, (a) => ({ ...a, live: false, text: r.reply, steps: r.step ? [r.step] : [], savedId: r.savedId ?? "" }));
+      setFix(r.fix);
+      router.refresh();
+    } catch (err) {
+      // Nothing is known to be saved: take the two lines away again, so the buttons are back where they were.
+      setItems((all) => all.filter((i) => i.id !== userId && i.id !== agentId));
+      toast(err instanceof TypeError ? "The connection was lost. Try again." : (err as Error).message, { tone: "danger" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const lastItem = items.at(-1);
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-2 md:hidden">
@@ -157,6 +186,7 @@ export function ChatPanel({
               )}
             </Messages>
           )}
+          {fix && !busy && lastItem?.role === "agent" && !lastItem.error && <CheckButtons fix={fix} text={lastItem.text} onPress={press} />}
           <div ref={bottomRef} />
         </div>
       </div>
@@ -192,14 +222,31 @@ function UserMessage({ text, unanswered }: { text: string; unanswered: boolean }
   );
 }
 
+/** How the check went. Typing it works too. */
+function CheckButtons({ fix, text, onPress }: { fix: FixView; text: string; onPress: (a: Answer) => void }) {
+  const over = fix.check > fix.of;
+  const asked = /(Did that fix it|Shall I send it to IT)\?/.test(text); // not when they've asked about something else since
+  const button = (a: Answer, variant: "secondary" | "ghost" = "secondary") => <Button key={a} size="sm" variant={variant} onClick={() => onPress(a)}>{BUTTON_WORDS[a]}</Button>;
+  return (
+    <div role="group" aria-label={over ? "Send the problem to IT?" : `Check ${fix.check} of ${fix.of}: did it help?`} className="flex flex-col gap-2">
+      {!asked && <p className="m-0 text-small text-ink-3">{over ? "About your problem from before: send it to IT?" : `Back to check ${fix.check} of ${fix.of}: how did it go?`}</p>}
+      <div className="flex flex-wrap gap-2">
+        {over ? [button("SEND_TO_IT"), button("STOP", "ghost")] : [button("FIXED"), button("NOT_FIXED"), button("CANT_DO"), button("SEND_TO_IT", "ghost")]}
+      </div>
+    </div>
+  );
+}
+
 function AgentMessage({ item }: { item: AgentItem }) {
   const badges = item.steps.map(actionBadge).filter((b): b is NonNullable<typeof b> => b !== null);
   const rateId = item.savedId ?? item.id; // a new answer can be rated once it has been saved
   const toolCount = item.steps.length;
+  // The checks come from one article. The others the search found weren't used.
+  const from = item.steps.some((s) => s.tool === "start_fix" && s.outcome === "SUCCESS") ? "start_fix" : "search_docs";
   const sources = [
     ...new Set(
       item.steps
-        .filter((s) => s.tool === "search_docs" && s.message.startsWith("Found in: "))
+        .filter((s) => s.tool === from && s.message.startsWith("Found in: "))
         .flatMap((s) => s.message.slice("Found in: ".length).split("; ")),
     ),
   ];

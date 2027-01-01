@@ -22,6 +22,7 @@ export async function wipe(orgId: string) {
   await db.notification.deleteMany();
   await db.feedback.deleteMany();
   await db.roleHistory.deleteMany();
+  await db.fix.deleteMany();
   await db.message.deleteMany();
   await db.conversation.deleteMany();
   await db.auditLog.deleteMany();
@@ -130,6 +131,7 @@ export async function seedGlobex() {
       { conversationId: chat.id, role: "assistant", content: "I opened ticket #1001 for the Globex badge printer.", createdAt: new Date(day("2026-12-10").getTime() + 5000) },
     ],
   });
+  await db.fix.create({ data: { employeeId: "glx_004", conversationId: chat.id, problem: "Globex badge printer is offline", category: "HARDWARE", priority: "MEDIUM", article: "Globex printers", section: "Overview", checks: JSON.stringify(["Turn the Globex printer off and on."]), status: "STOPPED", createdAt: day("2026-12-10"), lastAt: day("2026-12-10") } });
   const answer = await db.message.findFirstOrThrow({ where: { conversationId: chat.id, role: "assistant" } });
   await db.feedback.create({ data: { employeeId: "glx_004", messageId: answer.id, vote: "BAD", reason: "OTHER", comment: "The Globex printer has two trays", votedAt: day("2026-12-11") } });
   await db.auditLog.create({ data: { actorId: "glx_004", action: "create_ticket", input: "{}", outcome: "SUCCESS", detail: 'Ticket #1001 opened: "Globex badge printer offline" (urgent priority).', createdAt: day("2026-12-10") } });

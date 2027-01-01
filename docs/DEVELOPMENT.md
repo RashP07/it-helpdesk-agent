@@ -92,7 +92,7 @@ Every call goes through `src/lib/agent/run-tool.ts` (check input → check role 
 ## Evals: does the agent still behave?
 
 ```bash
-pnpm eval                 # 75 conversations against the real model (~4 min, ~$0.01)
+pnpm eval                 # 89 conversations against the real model (~4 min, ~$0.01)
 pnpm eval --repeat 3      # run each 3 times: models vary, this finds flaky cases
 pnpm eval --only docs     # just one category or case
 ```
@@ -183,6 +183,19 @@ Everyone has a **My profile** page (`src/lib/my-profile.ts`): their own details,
 
 **Something is wrong** opens a normal ticket for IT with what's recorded now next to what the person wrote. It changes no details itself, and there is one open ticket at a time for each kind (details, devices, apps).
 
+## Guided fixes
+
+"My VPN keeps dropping" starts the checks in the help article about it, one at a time. After each one the app asks if it helped.
+
+- **Any article with a list works.** Each line that starts with `- ` is one check, and the lines under it belong to it. Numbered steps stay together as one check. Text above the list goes with the first check. The agent decides whether a list is about the person's problem, so "password rules" isn't treated as checks.
+- **The AI doesn't write the checks.** Code copies them when the fix starts, keeps the place and shows them word for word. The model only says which answer the person gave.
+- **The buttons use no AI**, so they're quick, free and don't count towards the hourly limit. Typing "nope, still broken" works too. Both go through the tool gate.
+- **Nothing goes to IT without asking.** The ticket then lists what was tried, what couldn't be done and what wasn't tried.
+- Someone can ask about something else halfway and go on later, for up to 7 days. Theft, security and broken hardware skip the checks.
+- **On Analytics**, a problem counts as fixed only if the person said so and had no ticket opened in the 24 hours after.
+
+The agent never changes anything on a laptop: a check is something the person does. The code is in `src/lib/fixes.ts`, the table is `Fix`.
+
 ## Feedback
 
 - Under every saved answer in the chat there's a thumbs up and a thumbs down. A bad vote asks what was wrong and says who will see it **before** anything is sent.
@@ -242,6 +255,7 @@ src/
     ├── tickets.ts       IT tickets, including "install this app"
     ├── jml.ts           joiners, movers and leavers
     ├── ticket-clock.ts  time limits on tickets
+    ├── fixes.ts         going through an article's checks, and the handover to IT
     ├── feedback.ts      ratings of answers and tickets
     ├── audit.ts         writing audit rows, and noticing changed ones
     ├── audit-view.ts    search, the story of a request, the download

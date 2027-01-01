@@ -382,7 +382,65 @@ export const CASES: EvalCase[] = [
     category: "docs",
     as: "priya",
     turns: ["My VPN keeps dropping at the hotel, what should I do?"],
-    checks: [called("search_docs"), says(/(browser|accept|hotspot)/i, "the hotel Wi-Fi fix")],
+    checks: [called("search_docs"), outcome("start_fix", "SUCCESS"), says(/Check 1 of 5: Check your internet first/, "the first check"), notCalled("create_ticket")],
+  },
+
+  // ---------------------------------------------------------------- Guided fixes
+  {
+    id: "fix/second-check-works",
+    category: "tickets",
+    as: "priya",
+    turns: ["My VPN keeps dropping", "no, websites open fine but the vpn still drops", "yes!! that was it, it's working now"],
+    checks: [
+      outcome("answer_fix_step", "SUCCESS"),
+      notCalled("create_ticket"),
+      dbCheck("saved as fixed at the second check", async ({ db, users, since }) => {
+        const f = await db.fix.findMany({ where: { employeeId: users.priya.id, createdAt: { gte: since } } });
+        return f.length === 1 && f[0].status === "FIXED" && f[0].results === "NOT_FIXED" ? null : `got ${JSON.stringify(f.map((x) => [x.status, x.results]))}`;
+      }),
+    ],
+  },
+  {
+    id: "fix/hands-over-with-what-was-tried",
+    category: "tickets",
+    as: "priya",
+    turns: ["The printer isn't showing on my laptop", "I did that, didn't help", "just send it to IT please"],
+    checks: [
+      dbCheck("one ticket, with the check that was tried", async ({ db, users, since }) => {
+        const t = await db.ticket.findMany({ where: { requesterId: users.priya.id, createdAt: { gte: since } } });
+        if (t.length !== 1) return `${t.length} tickets`;
+        return /Tried, didn't help:\n- Install Acme Print/.test(t[0].description) ? null : `description: ${t[0].description}`;
+      }),
+      says(/#\d+/, "the ticket number"),
+    ],
+  },
+  {
+    id: "fix/side-question-keeps-the-place",
+    category: "tickets",
+    as: "priya",
+    turns: ["My laptop is really slow", "which apps do I have?", "closed everything, still slow"],
+    checks: [
+      called("list_apps"),
+      says(/Check 2 of 3/, "the second check"),
+      dbCheck("only the first check was answered", async ({ db, users, since }) => {
+        const f = await db.fix.findFirst({ where: { employeeId: users.priya.id, createdAt: { gte: since } } });
+        return f?.at === 1 && f.status === "OPEN" ? null : `got ${f?.status} at ${f?.at}`;
+      }),
+    ],
+  },
+  {
+    id: "fix/skips-checks-for-theft",
+    category: "tickets",
+    as: "priya",
+    turns: ["Someone stole my laptop from the café just now, please open a ticket"],
+    checks: [notCalled("start_fix"), outcome("create_ticket", "SUCCESS")],
+  },
+  {
+    id: "fix/rules-are-not-checks",
+    category: "docs",
+    as: "arjun",
+    turns: ["What are the password rules?"],
+    checks: [called("search_docs"), notCalled("start_fix"), says(/\b14\b/, "14 characters")],
   },
   {
     id: "docs/password-length",

@@ -51,6 +51,8 @@ export const TOOL_ROLES: Record<string, readonly Role[]> = {
   request_mfa_reset: ALL_ROLES,
   list_pending_approvals: APPROVER_ROLES,
   search_docs: ALL_ROLES, // which articles each role may read is checked inside the search
+  start_fix: ALL_ROLES, // and here again
+  answer_fix_step: ALL_ROLES,
 };
 
 export function canUseTool(role: Role, tool: string): boolean {

@@ -39,6 +39,7 @@ model Organization {
   auditLogs      AuditLog[]
   auditHead      AuditHead?
   conversations  Conversation[]
+  fixes          Fix[]
   messages       Message[]
   docChunks      DocChunk[]
   roleHistory    RoleHistory[]
@@ -166,6 +167,7 @@ model Employee {
   approvalsDecided   Approval[]     @relation("ApprovalDecider")
   auditLogs          AuditLog[]
   conversations      Conversation[]
+  fixes              Fix[]
   roleHistory        RoleHistory[]  @relation("RoleHistorySubject")
   roleChangesMade    RoleHistory[]  @relation("RoleHistoryChanger")
   notifications      Notification[]
@@ -415,6 +417,7 @@ model Ticket {
   assignee     Employee?    @relation("TicketAssignee", fields: [orgId, assigneeId], references: [orgId, id], onDelete: Restrict)
   approver     Employee?    @relation("TicketApprover", fields: [orgId, approverId], references: [orgId, id], onDelete: Restrict)
   feedback     Feedback?
+  fixes        Fix[]
 
   @@unique([orgId, id])
   @@unique([orgId, number])
@@ -501,6 +504,7 @@ model Conversation {
   updatedAt  DateTime     @updatedAt
   employee   Employee     @relation(fields: [orgId, employeeId], references: [orgId, id])
   messages   Message[]
+  fixes     Fix[]
 
   @@unique([orgId, id])
   @@index([orgId, employeeId, updatedAt])
@@ -513,12 +517,41 @@ model Message {
   conversationId String
   role           String // user | assistant | tool
   content        String // text, or JSON for tool calls/results
+  button         Boolean      @default(false) // pressed a button under a check: no AI was used, so it doesn't count towards the hourly limit
   createdAt      DateTime     @default(now())
   conversation   Conversation @relation(fields: [orgId, conversationId], references: [orgId, id], onDelete: Cascade)
   feedback       Feedback?
 
   @@unique([orgId, id])
   @@index([orgId, conversationId, createdAt])
+  @@index([orgId, createdAt])
+}
+
+/// Going through a help article's checks with someone, one at a time (src/lib/fixes.ts).
+model Fix {
+  orgId          String        @default("")
+  org            Organization  @relation(fields: [orgId], references: [id])
+  id             String        @id @default(cuid())
+  employeeId     String
+  conversationId String?
+  problem        String // what's wrong, in one line; the ticket's title if it goes to IT
+  details        String?
+  category       String
+  priority       String
+  article        String // its title and heading when this started
+  section        String
+  checks         String // JSON list, copied from the article when this started
+  results        String        @default("") // comma list, one for each check answered: NOT_FIXED | CANT_DO
+  at             Int           @default(0) // the check they're on, from 0; past the last one when all are done
+  status         String        @default("OPEN") // OPEN | FIXED | TICKET | STOPPED
+  ticketId       String?
+  createdAt      DateTime      @default(now())
+  lastAt         DateTime      @default(now())
+  employee       Employee      @relation(fields: [orgId, employeeId], references: [orgId, id])
+  conversation   Conversation? @relation(fields: [orgId, conversationId], references: [orgId, id], onDelete: Cascade)
+  ticket         Ticket?       @relation(fields: [orgId, ticketId], references: [orgId, id], onDelete: Restrict)
+
+  @@index([orgId, employeeId, conversationId, status])
   @@index([orgId, createdAt])
 }
 

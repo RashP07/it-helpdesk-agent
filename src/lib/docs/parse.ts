@@ -61,6 +61,29 @@ export function sectionsOf(body: string): DocSection[] {
   return sections;
 }
 
+const BULLET = /^\s{0,3}[-*•]\s+/;
+const MAX_CHECKS = 12;
+/**
+ * The checks in a section, for going through them one at a time. Each "- " line is one. Lines under it belong to it.
+ * A list with numbers is one set of steps to do in order, so it stays together as a single check.
+ * Text above the list goes with the first check, so a warning is never lost. No list: no checks.
+ */
+export function checksOf(content: string): string[] {
+  const rows = content.replace(/\*\*|__/g, "").split("\n").map((l) => l.trimEnd()).filter((l) => l.trim());
+  const join = (ls: string[]) => ls.map((l) => l.trim()).join("\n");
+  const first = rows.findIndex((l) => BULLET.test(l));
+  if (first < 0) return rows.filter((l) => /^\s*\d{1,2}[.)]\s+/.test(l)).length >= 2 ? [join(rows)] : [];
+  const checks: string[][] = [];
+  for (const l of rows.slice(first)) {
+    if (BULLET.test(l)) checks.push([l.replace(BULLET, "")]);
+    else checks.at(-1)!.push(l);
+  }
+  checks[0].unshift(...rows.slice(0, first));
+  // More than anyone would click through: the rest stays together at the end.
+  const last = checks.slice(MAX_CHECKS - 1).flat();
+  return [...checks.slice(0, MAX_CHECKS - 1), ...(last.length ? [last] : [])].map(join);
+}
+
 /** The text that gets embedded: the title and heading give each section its context. */
 export function embeddingText(doc: Pick<ParsedDoc, "title">, s: DocSection) {
   return `${doc.title} - ${s.section}\n${s.content}`;

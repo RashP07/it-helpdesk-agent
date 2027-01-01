@@ -62,18 +62,18 @@ export async function startConversation(user: CurrentUser, firstMessage: string)
   return dbFor(user.org.id).conversation.create({ data: { employeeId: user.id, title } });
 }
 
-export function saveUserMessage(user: CurrentUser, conversationId: string, text: string) {
-  return dbFor(user.org.id).message.create({ data: { conversationId, role: "user", content: text } });
+export function saveUserMessage(user: CurrentUser, conversationId: string, text: string, button = false) {
+  return dbFor(user.org.id).message.create({ data: { conversationId, role: "user", content: text, button } });
 }
 
 /** Saves the tool steps, then the reply, and bumps the conversation to the top of the list. Returns the reply's id. */
-export async function saveAgentTurn(user: CurrentUser, conversationId: string, steps: ToolStep[], reply: string) {
+export async function saveAgentTurn(user: CurrentUser, conversationId: string, steps: ToolStep[], reply: string, button = false) {
   const db = dbFor(user.org.id);
   for (const s of steps) {
     const saved: SavedStep = { tool: s.tool, outcome: s.result.outcome, message: s.result.message };
     await db.message.create({ data: { conversationId, role: "tool", content: JSON.stringify(saved) } });
   }
-  const { id } = await db.message.create({ data: { conversationId, role: "assistant", content: reply } });
+  const { id } = await db.message.create({ data: { conversationId, role: "assistant", content: reply, button } });
   await db.conversation.update({ where: { id: conversationId }, data: { updatedAt: new Date() } });
   return id;
 }

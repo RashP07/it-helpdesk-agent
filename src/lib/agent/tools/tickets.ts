@@ -2,6 +2,7 @@ import { z } from "zod";
 import { dbFor } from "@/lib/db";
 import { openTicket, ticketStatus } from "@/lib/tickets";
 import { TICKET_CATEGORIES, TICKET_PRIORITIES, TICKET_STATUSES } from "@/lib/domain";
+import { attachFix } from "@/lib/fixes";
 import { defineTool } from "../types";
 import { zoneAt } from "@/lib/days";
 import { isStopped, STILL_OPEN } from "@/lib/ticket-clock";
@@ -22,8 +23,9 @@ export const createTicket = defineTool({
     reason: z.string().min(3).max(500).optional().describe("Why they need it for their work. Required for a REQUEST: the manager decides on it, so ask if they haven't said."),
     category: z.enum(TICKET_CATEGORIES),
     priority: z.enum(TICKET_PRIORITIES).default("MEDIUM"),
+    for_guided_fix: z.boolean().optional().describe("True only if a guided fix is under way and this ticket is for that same problem. What they tried is then added to the ticket."),
   }),
-  async run({ type, reason, ...input }, { user }) {
+  async run({ type, reason, for_guided_fix, ...input }, { user, by }) {
     if (type === "REQUEST" && !reason) return { outcome: "ERROR", message: "No ticket opened: a request needs a business reason for the manager to decide on. Ask the person why they need it." };
     if (reason) input.description = `${input.description}\nReason: ${reason}`;
     const approver = type === "REQUEST" ? await findApprover(user) : null;
@@ -40,7 +42,9 @@ export const createTicket = defineTool({
         log: { rule: "A request for something new needs a manager's approval before it goes to IT.", ticketId: ticket.id },
       };
     }
-    const ticket = await openTicket(dbFor(user.org.id), { ...input, requesterId: user.id });
+    const ticket = for_guided_fix && type === "PROBLEM"
+      ? await dbFor(user.org.id).$transaction((tx) => attachFix(tx, { user, conversationId: by?.conversationId }, (tried) => openTicket(tx, { ...input, description: input.description + tried, requesterId: user.id })))
+      : await openTicket(dbFor(user.org.id), { ...input, requesterId: user.id });
     return { outcome: "SUCCESS", message: `Ticket #${ticket.number} opened: "${ticket.title}" (${ticket.priority.toLowerCase()} priority).${ticket.dueAt ? ` IT plans to finish it by ${sayMoment(await zoneAt(dbFor(user.org.id), user.location), ticket.dueAt)}.` : ""}`, data: { number: ticket.number }, log: { ticketId: ticket.id, ...(type === "REQUEST" ? { rule: "Nobody in the company can approve it, so it went straight to IT." } : {}) } };
   },
 });

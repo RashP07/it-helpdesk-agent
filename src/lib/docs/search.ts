@@ -31,6 +31,8 @@ export const MIN_SCORE = 0.4; // measured: related questions 0.47+, unrelated 0.
 /** How the search tool words its result. Feedback and Analytics read these back from saved steps. */
 export const FOUND = "Found in: ";
 export const NOT_FOUND = "No help article matches this question.";
+/** The tools whose saved steps name articles. */
+export const READS_ARTICLES = ["search_docs", "start_fix"];
 /** The articles named in a saved step, or none. */
 export const titlesIn = (message: string) => (message.startsWith(FOUND) ? message.slice(FOUND.length).split("; ") : []);
 

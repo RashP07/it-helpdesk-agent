@@ -9,6 +9,7 @@ import { createTicket, listMyTickets, requestMfaReset } from "./tickets";
 import { checkMyDevices } from "./devices";
 import { listPendingApprovals } from "./approvals";
 import { searchHelpDocs } from "./docs";
+import { answerFixStep, startFixTool } from "./fix";
 
 export const TOOLS: Tool[] = [
   getMyProfile,
@@ -21,6 +22,8 @@ export const TOOLS: Tool[] = [
   requestMfaReset,
   listPendingApprovals,
   searchHelpDocs,
+  startFixTool,
+  answerFixStep,
 ] as Tool[];
 
 /** Tool definitions in the OpenAI-compatible function-calling format (used by OpenRouter), only for tools this role may use (Stage 5). */

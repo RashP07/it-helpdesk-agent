@@ -53,7 +53,7 @@ describe("rate limit", () => {
 
   it("also caps everyone together", async () => {
     const id = await personWithMessages([]);
-    const all = await db.message.count({ where: { role: "user", createdAt: { gte: ago(60) } } });
+    const all = await db.message.count({ where: { role: "user", button: false, createdAt: { gte: ago(60) } } });
     process.env.RATE_LIMIT_TOTAL_PER_HOUR = String(Math.max(1, all));
     // Connected accounts raise the limit, and other test files may have left some.
     const more = Math.max(1, totalLimit(await db.account.count()) - all);

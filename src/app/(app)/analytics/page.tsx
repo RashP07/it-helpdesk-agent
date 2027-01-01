@@ -41,6 +41,10 @@ async function Content({ searchParams }: Search) {
       label: "Finished by the agent alone", value: share(now.chats.ALONE, now.chats.all),
       more: [now.chats.all >= 10 ? `${n(now.chats.ALONE)} of ${n(now.chats.all)} chats` : "chats", before && before.chats.all ? earlier(share(before.chats.ALONE, before.chats.all)) : null],
     },
+    {
+      label: "Problems fixed without IT", value: share(now.fixes.FIXED, now.fixes.all),
+      more: [now.fixes.all >= 10 ? `${n(now.fixes.FIXED)} of ${n(now.fixes.all)} problems` : now.fixes.all ? "problems" : null, now.fixes.all ? "counted when the person says it works" : null, before && before.fixes.all ? earlier(share(before.fixes.FIXED, before.fixes.all)) : null],
+    },
     { label: "Tickets opened", value: n(now.opened), more: [`${n(now.finished)} finished by IT`, before && earlier(n(before.opened))] },
     {
       label: "Finished on time", value: share(now.onTime, now.withLimit),
@@ -93,6 +97,16 @@ async function Content({ searchParams }: Search) {
         {a.notFound > 0 && <Note>In {n(a.notFound)} {a.notFound === 1 ? "chat" : "chats"}, the agent looked for a help article and found none that fits. Chats are private, so you can&apos;t see the question unless the person marks the answer as bad.</Note>}
       </Section>
 
+      <Section title="Problems the agent went through step by step">
+        {now.fixes.all === 0 ? <Nothing>Nobody went through a fix in this period. It works when a help article has a list of things to try.</Nothing> : (
+          <Bars rows={[
+            { name: "Fixed, and the person said so", count: now.fixes.FIXED },
+            { name: "Went to IT", count: now.fixes.TICKET },
+            { name: "Stopped, or didn't say", count: now.fixes.OPEN },
+          ]} />
+        )}
+      </Section>
+
       <Section title={days === 365 ? "Tickets each month" : days === 90 ? "Tickets each week" : "Tickets each day"}>
         {now.opened + now.finished === 0 ? <Nothing>No tickets were opened or finished in this period.</Nothing> : (
           <>
@@ -130,7 +144,8 @@ async function Content({ searchParams }: Search) {
             <li>Days are whole days in the company&apos;s time zone ({a.zone.replaceAll("_", " ")}), today included.</li>
             <li>A chat counts once for each day it was used.</li>
             <li>“Finished by the agent alone” means it looked something up or did something, nobody marked the answer as bad, and the person had no ticket opened during the chat or in the 24 hours after it. It can&apos;t prove that the problem is gone.</li>
-            <li>“Couldn&apos;t help” means there was no answer, no matching help article, or an answer marked as bad.</li>
+            <li>“Problems fixed without IT” counts only when the person said a check fixed it, and they had no ticket opened in the 24 hours after. The same problem again within a day counts once.</li>
+            <li>“Couldn&apos;t help” means there was no answer, no matching help article, an answer marked as bad, or checks that didn&apos;t help.</li>
             <li>Tickets opened includes the ones still waiting for a manager. Finished leaves out cancelled tickets and ones a manager refused.</li>
             <li>Time to finish counts working hours from when IT got the ticket, without time on hold. Tickets from before time limits began are left out.</li>
             <li>The cost is the price the AI service gave for each call, in US dollars. Calls that failed without a price aren&apos;t in it.{ai.articles > 0 && ` ${sayUsd(ai.articles)} of it went on preparing help articles.`}</li>

@@ -51,8 +51,8 @@ export async function runTool(name: string, rawInput: unknown, ctx: ToolContext)
   }
   if (tool.othersText && ctx.budget && Array.isArray(result.data) && result.data.length) ctx.budget.readOthersText = true;
   await record(name, input, ctx, result, started);
-  const { outcome, message, data } = result; // without `log`
-  return { outcome, message, ...(data !== undefined && { data }) };
+  const { outcome, message, data, show } = result; // without `log`
+  return { outcome, message, ...(data !== undefined && { data }), ...(show && { show }) };
 }
 
 /** A tool call refused before it could run (e.g. the model sent broken JSON). Audited like any other call. */

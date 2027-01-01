@@ -26,7 +26,7 @@ export function ArticleForm({ article }: { article?: Article }) {
   return (
     <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); save(); }}>
       <Field label="Title" hint="Write it the way people ask, such as “Connect to the office Wi-Fi”."><Input value={v.title} onChange={(e) => setV({ ...v, title: e.target.value })} maxLength={120} autoComplete="off" /></Field>
-      <Field label="Text" count={`${v.body.length.toLocaleString("en-IN")} of ${MAX.toLocaleString("en-IN")}`} hint="Start a line with ## to make a heading. One topic under each heading gives the best answers. Don't write passwords here.">
+      <Field label="Text" count={`${v.body.length.toLocaleString("en-IN")} of ${MAX.toLocaleString("en-IN")}`} hint="Start a line with ## to make a heading. One topic under each heading gives the best answers. For a problem, start each thing to try with “- ”: the agent goes through them one at a time. Don't write passwords here.">
         <Textarea rows={14} maxRows={30} value={v.body} onValueChange={(body) => setV((x) => ({ ...x, body }))} placeholder={"Use the network “Office” with your work email.\n\n## If it doesn't connect\nForget the network, then join again."} />
       </Field>
       <ChoiceList legend="Who can read it?">

@@ -12,7 +12,7 @@ import type { CurrentUser } from "@/lib/auth/load-user";
 import { change, refuse, type Result } from "@/lib/change";
 import type { SavedStep } from "@/lib/chat/conversations";
 import { dbFor, isUniqueClash, type OrgDb, type Prisma } from "@/lib/db";
-import { titlesIn } from "@/lib/docs/search";
+import { READS_ARTICLES, titlesIn } from "@/lib/docs/search";
 import { MAX_COMMENT, REASONS, type About } from "@/lib/feedback-reasons";
 import { notify } from "@/lib/notify";
 import { canOpenPage } from "@/lib/permissions";
@@ -111,7 +111,7 @@ async function asked(db: OrgDb, answer: { conversationId: string; createdAt: Dat
   const before = { conversationId: answer.conversationId, createdAt: { lte: answer.createdAt } };
   const question = await db.message.findFirst({ where: { ...before, role: "user" }, orderBy: { createdAt: "desc" } });
   const steps = question ? await db.message.findMany({ where: { ...before, role: "tool", createdAt: { gte: question.createdAt, lte: answer.createdAt } }, orderBy: { createdAt: "asc" } }) : [];
-  const found = steps.map((s) => JSON.parse(s.content) as SavedStep).filter((s) => s.tool === "search_docs");
+  const found = steps.map((s) => JSON.parse(s.content) as SavedStep).filter((s) => READS_ARTICLES.includes(s.tool));
   const titles = [...new Set(found.flatMap((s) => titlesIn(s.message)))];
   const articles = titles.length ? await db.article.findMany({ where: { title: { in: titles } }, select: { id: true, title: true }, orderBy: { title: "asc" } }) : [];
   return { question: question?.content ?? null, searched: found.length > 0, articles };

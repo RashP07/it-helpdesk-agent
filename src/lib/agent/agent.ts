@@ -8,7 +8,8 @@ import type { CurrentUser } from "@/lib/auth/load-user";
 import { rejectTool, runTool } from "./run-tool";
 import { toolDefinitionsFor } from "./tools";
 import { systemPrompt } from "./prompt";
-import { pickModel } from "./route-model";
+import { fixNote } from "@/lib/fixes";
+import { asksSeveral, pickModel } from "./route-model";
 import type { Budget, ToolResult } from "./types";
 import { promptVersion } from "./version";
 
@@ -39,7 +40,12 @@ export async function runAgent(
     { role: "system", content: systemPrompt(user) },
     ...history.map((m) => ({ role: m.role, content: m.content })),
   ];
+  const note = await fixNote({ user, conversationId: options.conversationId });
+  if (note) messages.push({ role: "system", content: note });
   const tools = toolDefinitionsFor(user.role);
+  /** The check to show under the reply. Written by code, so the model can't change a word of it. */
+  let show: string | undefined;
+  const withCheck = (reply: string) => (show ? `${reply}\n\n${show}`.trim() : reply);
   const steps: ToolStep[] = [];
   let corrected = false;
   const budget: Budget = { calls: 0, changes: 0, readOthersText: false, locked: false };
@@ -56,7 +62,7 @@ export async function runAgent(
       // Nothing done yet: let the caller show the error. Something already done: say what, so the
       // person isn't left guessing whether their request went through.
       if (steps.length === 0) throw err;
-      return { reply: partialReply(steps, classify(err)), steps, usage };
+      return { reply: withCheck(partialReply(steps, classify(err))), steps, usage };
     }
     const { response, usage: u } = call;
     usage.calls++;
@@ -71,9 +77,9 @@ export async function runAgent(
 
     if (calls.length === 0) {
       const reply = message.content?.trim() || "Sorry, I couldn't come up with an answer. Please try again.";
-      if (!claimsMissingTicket(reply, steps, history)) return { reply, steps, usage };
+      if (!claimsMissingTicket(reply, steps, history)) return { reply: withCheck(reply), steps, usage };
       // It says it opened a ticket, but none was. Give it one chance to open it or take it back.
-      if (corrected) return { reply: `${reply}\n\nCorrection: no ticket has been opened yet. Say "open the ticket" if you'd like one.`, steps, usage };
+      if (corrected) return { reply: withCheck(`${reply}\n\nCorrection: no ticket has been opened yet. Say "open the ticket" if you'd like one.`), steps, usage };
       corrected = true;
       messages.push(message as ChatCompletionMessageParam, {
         role: "system",
@@ -106,16 +112,27 @@ export async function runAgent(
       const done: ToolStep = { tool: call.function.name, input, result };
       steps.push(done);
       options.onStep?.(done);
-      messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result) });
+      if (FIX_TOOLS.includes(done.tool) && (result.show || result.outcome === "SUCCESS")) show = result.show;
+      else if (done.tool === "create_ticket" && (input as { for_guided_fix?: boolean }).for_guided_fix && result.outcome === "SUCCESS") show = undefined;
+      messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result.show ? { ...result, show: undefined, shown_by_the_app: result.show, note: SHOWN } : result) });
+    }
+
+    // The app's own words are the whole answer, so there's nothing left for the model to write. Unless they asked for something else too.
+    const last = steps.at(-1);
+    if (last && FIX_TOOLS.includes(last.tool) && last.result.outcome === "SUCCESS" && steps.every((s) => s.tool === "search_docs" || FIX_TOOLS.includes(s.tool)) && !asksSeveral(history)) {
+      return { reply: withCheck(last.tool === "start_fix" ? "Let's go through this together, one check at a time." : last.result.message), steps, usage };
     }
   }
 
   return {
-    reply: "Sorry, this is taking too many steps. Could you rephrase, or should I open a ticket for IT?",
+    reply: withCheck("Sorry, this is taking too many steps. Could you rephrase, or should I open a ticket for IT?"),
     steps,
     usage,
   };
 }
+
+const FIX_TOOLS = ["start_fix", "answer_fix_step"];
+const SHOWN = "The app shows shown_by_the_app under your reply, word for word, with buttons. Don't repeat it or add checks of your own. Write only what's left to say about anything else they asked.";
 
 const TICKET_TOOLS = ["create_ticket", "request_mfa_reset"];
 const OPENED_TICKET = /\b(opened|created|raised|logged|filed|submitted)\s+(a|an|your|the|that|this)?\s*([\w-]+\s+){0,4}ticket\b/i;
@@ -123,6 +140,7 @@ const OPENED_TICKET = /\b(opened|created|raised|logged|filed|submitted)\s+(a|an|
 /** True if the reply says a ticket was opened when none was, in this turn or earlier in the chat. */
 export function claimsMissingTicket(reply: string, steps: ToolStep[], history: ChatMessage[] = []) {
   if (steps.some((s) => TICKET_TOOLS.includes(s.tool) && ["SUCCESS", "PENDING_APPROVAL"].includes(s.result.outcome))) return false;
+  if (steps.some((s) => s.tool === "answer_fix_step" && /^Ticket #\d+ opened/.test(s.result.message))) return false;
   // Talking about a ticket that exists: it looked their tickets up, or gave a number earlier.
   if (steps.some((s) => s.tool === "list_my_tickets" || s.tool === "list_my_requests")) return false;
   if (history.some((m) => m.role === "assistant" && /ticket #?\d+/i.test(m.content))) return false;
